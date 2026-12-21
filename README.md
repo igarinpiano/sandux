@@ -48,7 +48,7 @@ bin/sandux test-net              # 通信の遮断を実測する
 
 | | Mac | Linux / VPS |
 | --- | --- | --- |
-| 使うもの | Apple の `container`（Apple silicon + macOS 26） | Docker（Podman も同じ書き方で動く想定） |
+| 使うもの | Apple の `container`（Apple silicon + macOS 26） | Docker または Podman |
 | 選び方 | 自動。`SANDUX_BACKEND=apple\|docker\|podman` で指定も可 | |
 
 イメージ、箱の中の仕組み、ログは共通で、起動部分だけを分けています。
@@ -56,6 +56,43 @@ bin/sandux test-net              # 通信の遮断を実測する
 Docker / Podman では、Chromium のサンドボックス（ユーザー名前空間）が既定の seccomp で止められるため、
 [`seccomp/chromium.json`](seccomp/chromium.json) を使います。中身は Docker（moby）の既定のプロファイルに、
 `clone` / `unshare` / `chroot` の許可だけを足したものです。Apple の `container` は箱ごとに軽量VMなので使いません。
+
+## Linux / VPS で使う
+
+Linux では Docker（または Podman）を使います。コマンドは Mac と同じです。
+
+```sh
+sudo apt install docker.io        # または podman（root なしでも動く）
+bin/sandux build
+SANDUX_BACKEND=podman bin/sandux  # Podman を使うとき（指定しなければ Docker）
+```
+
+### VPS で動かすとき
+
+一晩放置するなら、蓋を閉じると止まる MacBook より VPS が向いています。
+
+- 画面は VPS の `127.0.0.1` だけで公開されます（インターネットには出しません）。Mac から SSH の転送で開きます。
+
+  ```sh
+  ssh user@vps 'cd sandux && SANDUX_NO_OPEN=1 bin/sandux start'   # 画面のポート（例 6080）とパスワードが出る
+  ssh -N -L 6080:127.0.0.1:6080 user@vps                         # 開いたままにする
+  open 'http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale'
+  ```
+
+- 端末だけでよければ `ssh -t user@vps 'cd sandux && bin/sandux shell'` で tmux に入れます。SSH を切っても作業は続きます。
+- VPS 自身のアドレス（公開 IP を含む）は起動時に集めて、箱から届かないようにします。クラウドのメタデータ
+  （169.254.169.254 や Azure の 168.63.129.16）も塞ぎます。
+- 箱は VPS の上で動くので、VPS のファイルや SSH 鍵は渡しません（Mac と同じく、渡すのは `ANTHROPIC_API_KEY` だけ）。
+
+### 動作を確かめた環境
+
+| | 状態 |
+| --- | --- |
+| Linux x86_64 + Docker | CI（GitHub Actions, Ubuntu 24.04）でビルド・動作確認・遮断の実測 |
+| Linux x86_64 + Podman（root なし） | CI で同じ確認 |
+| Linux arm64 | CI で QEMU を使ってビルドと遮断の実測（Chromium の画面表示は未確認） |
+| Mac（Apple container） | まだ |
+| Windows | まだ。WSL2 の Ubuntu の中から Docker で `bin/sandux` を動かせば、Linux とほぼ同じになる想定。PowerShell から直接は使えない（起動スクリプトが bash のため） |
 
 ## 2つのモードと通信ルール
 
