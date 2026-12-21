@@ -166,6 +166,10 @@ cmd_start() {
     esac
   done
   case "$mode" in dev|research) ;; *) die "--mode must be dev or research" ;; esac
+  # この機械の CPU 数より多くは指定できない（Docker はエラーになる）
+  local ncpu
+  ncpu=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo "$cpus")
+  [ "$cpus" -gt "$ncpu" ] 2>/dev/null && cpus="$ncpu"
 
   local box disposable=1
   if [ -n "$name" ]; then

@@ -13,7 +13,7 @@ ex() { docker exec --user agent "$box" "$@"; }
 
 for mode in dev research; do
   echo "### $mode モードで起動"
-  out=$("$S" start --mode "$mode" 2>&1) || { echo "$out"; ng "$mode: 起動できない"; continue; }
+  out=$("$S" start --mode "$mode" 2>&1) || { echo "$out"; ng "$mode: 起動できない: $(printf '%s' "$out" | tail -1)"; continue; }
   box=$(printf '%s\n' "$out" | awk '/^box:/ {print $2}')
   port=$(printf '%s\n' "$out" | awk -F'[:/]' '/^screen:/ {print $6}')
   echo "$out"
