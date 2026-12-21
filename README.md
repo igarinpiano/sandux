@@ -90,7 +90,7 @@ SANDUX_BACKEND=podman bin/sandux  # Podman を使うとき（指定しなけれ�
 | --- | --- |
 | Linux x86_64 + Docker | CI（GitHub Actions, Ubuntu 24.04）でビルド・動作確認・遮断の実測 |
 | Linux x86_64 + Podman（root なし） | CI で同じ確認 |
-| Linux arm64 | CI で QEMU を使ってビルドと遮断の実測（Chromium の画面表示は未確認） |
+| Linux arm64 | CI で QEMU を使ってビルドし、Claude Code・Chromium・playwright-cli・mise・nft が動くことを確認。遮断の実測は QEMU ではできない（nftables が使う netlink を QEMU が通さず、箱は起動を拒否する）ので、本物の arm64 で `test-net` を実行して確かめる |
 | Mac（Apple container） | まだ |
 | Windows | まだ。WSL2 の Ubuntu の中から Docker で `bin/sandux` を動かせば、Linux とほぼ同じになる想定。PowerShell から直接は使えない（起動スクリプトが bash のため） |
 

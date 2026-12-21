@@ -117,7 +117,10 @@ jobs:
             done
           fi
 
-  # arm64（Apple silicon の Mac や arm の VPS 向け）。QEMU で動かすので、ビルドと遮断の実測まで
+  # arm64（Apple silicon の Mac や arm の VPS 向け）。QEMU で動かすので、ビルドとツールの確認まで。
+  # QEMU（ユーザーモード）は nftables が使う netlink を通さないため、箱はファイアウォールを入れられず
+  # 起動を拒否する（遮断できないなら動かない、という意図どおりの動き）。遮断の実測は本物の arm64
+  # （M4 Mac など）で `bin/sandux test-net` を実行して確かめる
   arm64:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -148,11 +151,6 @@ jobs:
             for c in "claude --version" "playwright-cli --version" "mise --version" "chromium --version" "nft --version"; do
               if out=$($c 2>&1 | head -1); then echo "OK    arm64: $out"; else echo "NG    arm64: $c"; fi
             done' 2>&1 | tee arm64-tools.log
-      - name: network test (test-net)
-        if: always()
-        run: |
-          set -o pipefail
-          SANDUX_NO_OPEN=1 bin/sandux test-net 2>&1 | tee arm64-nettest.log
       - name: summary
         if: always()
         run: |
