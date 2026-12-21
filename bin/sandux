@@ -213,7 +213,10 @@ cmd_start() {
       fi
       ;;
     *)
-      args+=(--cap-drop ALL --security-opt no-new-privileges --pids-limit 2048 --hostname sandux)
+      # seccomp: Docker の既定のプロファイルに、Chromium のサンドボックスに要る
+      # clone / unshare / chroot だけを足したもの（--no-sandbox を使わないため）
+      args+=(--cap-drop ALL --security-opt no-new-privileges --pids-limit 2048 --hostname sandux
+             --security-opt "seccomp=$SANDUX_ROOT/seccomp/chromium.json")
       for c in $CAPS; do args+=(--cap-add "$c"); done
       ;;
   esac

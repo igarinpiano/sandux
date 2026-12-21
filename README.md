@@ -53,6 +53,10 @@ bin/sandux test-net              # 通信の遮断を実測する
 
 イメージ、箱の中の仕組み、ログは共通で、起動部分だけを分けています。
 
+Docker / Podman では、Chromium のサンドボックス（ユーザー名前空間）が既定の seccomp で止められるため、
+[`seccomp/chromium.json`](seccomp/chromium.json) を使います。中身は Docker（moby）の既定のプロファイルに、
+`clone` / `unshare` / `chroot` の許可だけを足したものです。Apple の `container` は箱ごとに軽量VMなので使いません。
+
 ## 2つのモードと通信ルール
 
 | | 調査（`research`） | 開発（`dev`、既定） |
