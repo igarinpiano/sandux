@@ -1,0 +1,40 @@
+#!/bin/bash
+# agent ユーザーで動く「デスクトップ」。
+# Xvnc（仮想画面）→ openbox → xterm の中の tmux → noVNC（websockify, 6080番）
+# 画面を閉じても tmux の中の作業は続く。
+set -uo pipefail
+
+geometry="${SANDUX_GEOMETRY:-1600x900}"
+log() { echo "sandux: $*" >&2; }
+
+Xvnc :1 -geometry "$geometry" -depth 24 \
+  -rfbauth "$HOME/.vnc/passwd" -SecurityTypes VncAuth \
+  -localhost yes -rfbport 5901 -AlwaysShared \
+  -nolisten tcp >/tmp/xvnc.log 2>&1 &
+
+for _ in $(seq 100); do [ -S /tmp/.X11-unix/X1 ] && break; sleep 0.1; done
+export DISPLAY=:1
+
+openbox >/tmp/openbox.log 2>&1 &
+
+# 作業用の tmux（Claude Code はこの中で動かす）
+if ! tmux has-session -t main 2>/dev/null; then
+  tmux new-session -d -s main -c /work -x 200 -y 50
+  tmux send-keys -t main "clear; cat /usr/local/lib/sandux/welcome.txt" Enter
+fi
+
+# 左に端末。閉じられたら開き直す
+(
+  while true; do
+    xterm -geometry 110x52+0+0 -fa 'DejaVu Sans Mono' -fd 'Noto Sans Mono CJK JP' -fs 11 \
+      -title 'sandux: tmux' -e tmux attach -t main >/dev/null 2>&1
+    sleep 1
+  done
+) &
+
+websockify --web /usr/share/novnc 0.0.0.0:6080 127.0.0.1:5901 >/tmp/novnc.log 2>&1 &
+
+log "desktop is up (mode=${SANDUX_MODE:-?})"
+# どれかが落ちても箱は動かし続ける。tmux が消えたら終わる
+while tmux has-session -t main 2>/dev/null; do sleep 5; done
+log "tmux session ended; stopping the box"

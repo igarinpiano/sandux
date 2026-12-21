@@ -1,0 +1,377 @@
+#!/bin/bash
+# sandux: AIエージェントに渡す、隔離された Linux の箱を動かす（第1版。のちに Rust 製 CLI に置き換える予定）
+#
+# macOS 標準の bash 3.2 でも動くように書いています。
+#
+# 使い方は `sandux help`。
+set -euo pipefail
+
+SANDUX_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+IMAGE="${SANDUX_IMAGE:-sandux:latest}"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sandux"
+PREFIX="sandux-"
+
+die()  { echo "sandux: $*" >&2; exit 1; }
+info() { echo "sandux: $*" >&2; }
+
+usage() {
+  cat <<'EOF'
+sandux — AIエージェント用の隔離された Linux の箱
+
+  sandux build [--pull]            イメージを作る（--pull でベースも取り直す）
+  sandux [start] [オプション]      箱を起動する（既定は使い捨て・開発モード）
+      --name NAME                  名前付きの箱（止めても残り、次回は続きから）
+      --mode dev|research          dev=許可リストの行き先だけ / research=Web自由
+      --allow HOST[,HOST...]       dev モードの許可リストに足す（.example.com でサブドメインも）
+      --cpus N  --memory SIZE      上限（既定 4 / 6G）
+  sandux view [BOX]                画面（noVNC）の URL とパスワードを出し、ブラウザで開く
+  sandux shell [BOX]               箱の端末（tmux）に入る
+  sandux logs [BOX]                起動ログ
+  sandux stop [BOX]                止める（使い捨ての箱は消える）
+  sandux reset NAME                名前付きの箱を消して初期化する
+  sandux list                      箱の一覧
+  sandux test-net [--lan ADDR:PORT]...
+                                   通信の遮断を実測する（Mac 側に待ち受けを立てて試す）
+
+  BOX を省くと、動いている箱が1つならそれを使います。
+  ANTHROPIC_API_KEY が設定されていれば、その値だけを箱に渡します（専用の短期キーを推奨）。
+  バックエンドは自動選択（macOS の Apple container → docker → podman）。
+  SANDUX_BACKEND=apple|docker|podman で指定できます。
+EOF
+}
+
+# ---------------------------------------------------------------- backend
+backend() {
+  if [ -n "${SANDUX_BACKEND:-}" ]; then echo "$SANDUX_BACKEND"; return; fi
+  if [ "$(uname -s)" = Darwin ] && command -v container >/dev/null 2>&1; then echo apple; return; fi
+  if command -v docker >/dev/null 2>&1; then echo docker; return; fi
+  if command -v podman >/dev/null 2>&1; then echo podman; return; fi
+  die "no container runtime found (Apple container, docker or podman)"
+}
+BACKEND="$(backend)"
+case "$BACKEND" in
+  apple)  CLI=container ;;
+  docker) CLI=docker ;;
+  podman) CLI=podman ;;
+  *) die "unknown SANDUX_BACKEND '$BACKEND'" ;;
+esac
+
+# 起動に使う権限。entrypoint がファイアウォールを入れたあと、すべて捨てる
+CAPS="NET_ADMIN SETUID SETGID SETPCAP CHOWN DAC_OVERRIDE FOWNER"
+
+ctr_exists()  { "$CLI" inspect "$1" >/dev/null 2>&1; }
+ctr_running() {
+  case "$BACKEND" in
+    apple) "$CLI" list --quiet 2>/dev/null | grep -qx "$1" ;;
+    *)     [ "$("$CLI" inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ] ;;
+  esac
+}
+ctr_list() {  # 名前の一覧（止まっているものも）
+  case "$BACKEND" in
+    apple) "$CLI" list --all --quiet 2>/dev/null | grep "^$PREFIX" || true ;;
+    *)     "$CLI" ps -a --format '{{.Names}}' | grep "^$PREFIX" || true ;;
+  esac
+}
+ctr_running_list() {
+  case "$BACKEND" in
+    apple) "$CLI" list --quiet 2>/dev/null | grep "^$PREFIX" || true ;;
+    *)     "$CLI" ps --format '{{.Names}}' | grep "^$PREFIX" || true ;;
+  esac
+}
+ctr_remove() {
+  case "$BACKEND" in
+    apple) "$CLI" stop "$1" >/dev/null 2>&1 || true; "$CLI" delete "$1" >/dev/null 2>&1 || true ;;
+    *)     "$CLI" rm -f "$1" >/dev/null 2>&1 || true ;;
+  esac
+}
+ctr_exec_it() {  # agent ユーザーで対話的に実行
+  local box="$1"; shift
+  "$CLI" exec -it --user agent "$box" "$@"
+}
+ctr_exec() {
+  local box="$1"; shift
+  "$CLI" exec --user agent "$box" "$@"
+}
+
+# ---------------------------------------------------------------- helpers
+port_in_use() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+free_port() {
+  local p
+  for p in $(seq 6080 6180); do
+    port_in_use "$p" || { echo "$p"; return; }
+  done
+  die "no free port between 6080 and 6180"
+}
+random_pw() {  # パイプの途中で閉じると pipefail で落ちるので、先に読み切ってから切る
+  local s; s=$(head -c 512 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9')
+  printf '%s' "${s:0:${1:-8}}"
+}
+
+# Mac / ホスト自身のアドレス（箱から届かないように塞ぐ。ループバックとリンクローカルは常に塞いでいる）
+host_addrs() {
+  {
+    if command -v ifconfig >/dev/null 2>&1; then
+      ifconfig 2>/dev/null | awk '$1 == "inet" || $1 == "inet6" {print $2}'
+    fi
+    if command -v ip >/dev/null 2>&1; then
+      ip -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1
+    elif hostname -I >/dev/null 2>&1; then
+      hostname -I | tr ' ' '\n'
+    fi
+  } | sed 's/%.*//' | grep -v -e '^127\.' -e '^::1$' -e '^fe80:' -e '^$' | sort -u | tr '\n' ' '
+}
+
+pick_box() {  # 引数の箱、なければ動いている唯一の箱
+  local want="${1:-}" running n
+  if [ -n "$want" ]; then
+    case "$want" in "$PREFIX"*) echo "$want" ;; *) echo "$PREFIX$want" ;; esac
+    return
+  fi
+  running="$(ctr_running_list)"
+  n=$(printf '%s' "$running" | grep -c . || true)
+  [ "$n" = 1 ] || { [ "$n" = 0 ] && die "no box is running" || die "several boxes are running; name one: $(printf '%s ' $running)"; }
+  echo "$running"
+}
+
+state()  { echo "$STATE_DIR/$1"; }
+
+# ---------------------------------------------------------------- commands
+cmd_build() {
+  local pull=""
+  [ "${1:-}" = --pull ] && pull=1
+  info "building $IMAGE with $BACKEND"
+  case "$BACKEND" in
+    apple)
+      # Apple container の build でベースの取り直しがどう扱われるかは未確認。--pull なら先に取り直す
+      if [ -n "$pull" ]; then
+        base=$(sed -n 's/^ARG BASE_IMAGE=//p' "$SANDUX_ROOT/Containerfile")
+        "$CLI" image pull "$base"
+      fi
+      "$CLI" build --tag "$IMAGE" --file "$SANDUX_ROOT/Containerfile" "$SANDUX_ROOT" ;;
+    *)
+      "$CLI" build ${pull:+--pull} -t "$IMAGE" -f "$SANDUX_ROOT/Containerfile" "$SANDUX_ROOT" ;;
+  esac
+}
+
+cmd_start() {
+  local name="" mode=dev allow="" cpus=4 memory=6G
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --name)   name="$2"; shift 2 ;;
+      --mode)   mode="$2"; shift 2 ;;
+      --allow)  allow="$2"; shift 2 ;;
+      --cpus)   cpus="$2"; shift 2 ;;
+      --memory) memory="$2"; shift 2 ;;
+      *) die "unknown option for start: $1" ;;
+    esac
+  done
+  case "$mode" in dev|research) ;; *) die "--mode must be dev or research" ;; esac
+  # この機械の CPU 数より多くは指定できない（Docker はエラーになる）
+  local ncpu
+  ncpu=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo "$cpus")
+  [ "$cpus" -gt "$ncpu" ] 2>/dev/null && cpus="$ncpu"
+
+  local box disposable=1
+  if [ -n "$name" ]; then
+    case "$name" in *[!A-Za-z0-9_-]*) die "name may use letters, digits, - and _ only" ;; esac
+    box="$PREFIX$name"; disposable=""
+    if ctr_exists "$box"; then
+      ctr_running "$box" && { info "$box is already running"; cmd_view "$box"; return; }
+      # 名前付きの箱は続きから（モード・許可リストは最初に起動したときのまま）
+      info "resuming $box (mode $(cat "$(state "$box")/mode" 2>/dev/null || echo ?))"
+      "$CLI" start "$box" >/dev/null
+      sleep 2; cmd_view "$box"; return
+    fi
+  else
+    box="${PREFIX}tmp-$(random_pw 4 | tr 'A-Z' 'a-z')"
+  fi
+
+  local sdir port pw
+  sdir="$(state "$box")"
+  mkdir -p "$sdir"; chmod 700 "$STATE_DIR" "$sdir"
+  port=$(free_port)
+  pw=$(random_pw 8)            # VNC のパスワードは8文字まで
+  ( umask 077; printf '%s\n' "$pw" > "$sdir/vnc-password"
+    printf 'SANDUX_VNC_PASSWORD=%s\n' "$pw" > "$sdir/env" )
+  echo "$port" > "$sdir/port"
+  echo "$mode" > "$sdir/mode"
+
+  local args=(--name "$box" --cpus "$cpus" --memory "$memory"
+              --publish "127.0.0.1:$port:6080"
+              --env "SANDUX_MODE=$mode"
+              --env "SANDUX_HOST_ADDRS=$(host_addrs)")
+  [ -n "$allow" ] && args+=(--env "SANDUX_ALLOW=$allow")
+  if [ "$mode" = dev ]; then
+    # 箱の中のどのプロセスにも（後から exec したものにも）プロキシを使わせる
+    local p=http://127.0.0.1:3128 v
+    for v in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy PLAYWRIGHT_MCP_PROXY_SERVER; do
+      args+=(--env "$v=$p")
+    done
+    args+=(--env "NO_PROXY=localhost,127.0.0.1,::1" --env "no_proxy=localhost,127.0.0.1,::1")
+  fi
+  # キーの値はコマンドラインに載せず、名前だけ渡す（値は環境変数から読まれる）
+  [ -n "${ANTHROPIC_API_KEY:-}" ] && args+=(--env ANTHROPIC_API_KEY)
+  [ -n "$disposable" ] && args+=(--rm)
+  local c
+  case "$BACKEND" in
+    apple)
+      # Apple container は1つの箱が1台の軽量VM。ケーパビリティ指定に対応しているかは版による
+      if "$CLI" run --help 2>&1 | grep -q -- '--cap-add'; then
+        for c in $CAPS; do args+=(--cap-add "$c"); done
+      fi
+      ;;
+    *)
+      # seccomp: Docker の既定のプロファイルに、Chromium のサンドボックスに要る
+      # clone / unshare / chroot だけを足したもの（--no-sandbox を使わないため）
+      args+=(--cap-drop ALL --security-opt no-new-privileges --pids-limit 2048 --hostname sandux
+             --security-opt "seccomp=$SANDUX_ROOT/seccomp/chromium.json")
+      for c in $CAPS; do args+=(--cap-add "$c"); done
+      ;;
+  esac
+
+  info "starting $box ($BACKEND, mode=$mode${disposable:+, disposable})"
+  "$CLI" run --detach --env-file "$sdir/env" "${args[@]}" "$IMAGE" >/dev/null
+
+  # 起動を待つ（ファイアウォールが入らなければ箱は止まる）
+  # Docker は箱の中が準備できる前からポートを受け付けるので、画面が実際に返るまで待つ
+  for _ in $(seq 120); do
+    if command -v curl >/dev/null 2>&1; then
+      curl -fs -o /dev/null --max-time 2 "http://127.0.0.1:$port/vnc.html" && break
+    else
+      port_in_use "$port" && { sleep 3; break; }
+    fi
+    if ! ctr_running "$box"; then
+      "$CLI" logs "$box" 2>&1 | tail -20 >&2 || true
+      die "$box stopped during startup (see the log above)"
+    fi
+    sleep 0.5
+  done
+  cmd_view "$box"
+}
+
+cmd_view() {
+  local box; box="$(pick_box "${1:-}")"
+  local sdir; sdir="$(state "$box")"
+  [ -f "$sdir/port" ] || die "no state for $box (was it started with this sandux?)"
+  local url
+  url="http://127.0.0.1:$(cat "$sdir/port")/vnc.html?autoconnect=1&resize=scale"
+  echo "box:      $box  (mode $(cat "$sdir/mode"))"
+  echo "screen:   $url"
+  echo "password: $(cat "$sdir/vnc-password")"
+  if [ -z "${SANDUX_NO_OPEN:-}" ]; then
+    if command -v open >/dev/null 2>&1; then open "$url"
+    elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
+cmd_shell() {
+  local box; box="$(pick_box "${1:-}")"
+  ctr_exec_it "$box" tmux attach -t main
+}
+
+cmd_logs() {
+  local box; box="$(pick_box "${1:-}")"
+  "$CLI" logs "$box"
+}
+
+cmd_stop() {
+  local box; box="$(pick_box "${1:-}")"
+  case "$box" in
+    "${PREFIX}tmp-"*) ctr_remove "$box"; rm -rf "$(state "$box")"; info "removed $box" ;;
+    *) "$CLI" stop "$box" >/dev/null; info "stopped $box (sandux start --name ${box#"$PREFIX"} to resume)" ;;
+  esac
+}
+
+cmd_reset() {
+  [ -n "${1:-}" ] || die "usage: sandux reset NAME"
+  local box; box="$(pick_box "$1")"
+  ctr_remove "$box"; rm -rf "$(state "$box")"
+  info "removed $box and its state"
+}
+
+cmd_list() {
+  local box running
+  running=" $(ctr_running_list | tr '\n' ' ') "
+  for box in $(ctr_list); do
+    case "$running" in *" $box "*) s=running ;; *) s=stopped ;; esac
+    printf '%-24s %-8s mode=%s port=%s\n' "$box" "$s" \
+      "$(cat "$(state "$box")/mode" 2>/dev/null || echo ?)" "$(cat "$(state "$box")/port" 2>/dev/null || echo ?)"
+  done
+}
+
+# ---------------------------------------------------------------- test-net
+# Mac（ホスト）側に待ち受けを立て、
+#   1. ファイアウォールなしの対照実験で「本当に届く」ことを確かめ
+#   2. research / dev の箱から「届かない」ことを確かめる
+cmd_test_net() {
+  local lans=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --lan) lans+=("$2"); shift 2 ;;
+      *) die "unknown option for test-net: $1" ;;
+    esac
+  done
+
+  local lport=18080
+  while port_in_use "$lport"; do lport=$((lport + 1)); done
+  info "listening on 0.0.0.0:$lport on this machine for the test"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -m http.server "$lport" --bind 0.0.0.0 >/dev/null 2>&1 & LISTENER_PID=$!
+  else
+    ( while :; do nc -l "$lport" </dev/null >/dev/null 2>&1 || break; done ) & LISTENER_PID=$!
+  fi
+  trap 'kill "$LISTENER_PID" 2>/dev/null || true' EXIT
+  sleep 1
+
+  local targets=("gateway:$lport") a
+  for a in $(host_addrs); do
+    case "$a" in *:*) targets+=("[$a]:$lport") ;; *) targets+=("$a:$lport") ;; esac
+  done
+  for a in "${lans[@]+"${lans[@]}"}"; do targets+=("$a"); done
+
+  local opens=() hosts=() t
+  for t in "${targets[@]}"; do opens+=(--open "$t"); hosts+=(--host "$t"); done
+
+  local rc=0
+  echo; echo "### 1/3 対照実験（ファイアウォールなし。ここで届かない宛先は、そもそも試せていない）"
+  local ctl_args=(--rm --user agent --entrypoint /usr/local/lib/sandux/nettest)
+  [ "$BACKEND" != apple ] && ctl_args+=(--security-opt no-new-privileges)
+  "$CLI" run "${ctl_args[@]}" "$IMAGE" --mode none "${opens[@]}" --open 1.1.1.1:443 \
+    --open "[2606:4700:4700::1111]:443" || rc=1
+
+  local m box
+  for m in research dev; do
+    echo; echo "### $([ $m = research ] && echo 2 || echo 3)/3 $m モードの箱"
+    box="${PREFIX}nettest-$m"
+    ctr_remove "$box"; rm -rf "$(state "$box")"
+    SANDUX_NO_OPEN=1 cmd_start --name "nettest-$m" --mode "$m" >/dev/null
+    ctr_exec "$box" /usr/local/lib/sandux/nettest "${hosts[@]}" || rc=1
+    ctr_remove "$box"; rm -rf "$(state "$box")"
+  done
+
+  echo
+  if [ $rc = 0 ]; then echo "結果: すべて OK"; else echo "結果: NG があります（上の NG の行を見てください）"; fi
+  return $rc
+}
+
+# ---------------------------------------------------------------- main
+cmd="${1:-start}"
+case "$cmd" in
+  -*) cmd=start ;;
+  *) shift || true ;;
+esac
+case "$cmd" in
+  build)    cmd_build "$@" ;;
+  start)    cmd_start "$@" ;;
+  view)     cmd_view "$@" ;;
+  shell)    cmd_shell "$@" ;;
+  logs)     cmd_logs "$@" ;;
+  stop)     cmd_stop "$@" ;;
+  reset)    cmd_reset "$@" ;;
+  list|ls)  cmd_list ;;
+  test-net) cmd_test_net "$@" ;;
+  run|diff) die "'$cmd' is not built yet (step 3 of the design: copy in, diff out)" ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

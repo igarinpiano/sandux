@@ -1,0 +1,115 @@
+#!/bin/bash
+# 箱の中のファイアウォール（nftables）。entrypoint が root のうちに1回だけ呼ぶ。
+#
+#   firewall apply research|dev
+#
+# ・家庭内LAN・Mac本体・リンクローカル・クラウドのメタデータなど、プライベートな宛先へは
+#   どのモードでも出さない（IPv4 と IPv6 の両方。IPアドレス直指定でも同じ）
+# ・research: それ以外のインターネットには自由に出られる
+# ・dev:      外へ出られるのは許可リスト付きプロキシ（tinyproxy の利用者）だけ。
+#             AI（agent）は DNS も直接は引けず、プロキシ以外の通信はすべて拒否
+# ・受信は noVNC のポート（6080）だけ
+#
+# 追加で塞ぐアドレス:  SANDUX_HOST_ADDRS="203.0.113.5 2001:db8::5"（Mac の IP など）
+# 上流プロキシ（任意）: SANDUX_UPSTREAM_PROXY="10.0.0.2:3128"（IPアドレス:ポート）
+set -euo pipefail
+
+mode="${2:-}"
+[ "${1:-}" = apply ] || { echo "usage: firewall apply research|dev" >&2; exit 2; }
+case "$mode" in research|dev) ;; *) echo "firewall: unknown mode '$mode'" >&2; exit 2 ;; esac
+
+proxy_user=tinyproxy
+proxy_uid=$(id -u "$proxy_user")
+
+# /etc/resolv.conf のネームサーバー（DNS の53番だけ許可する。プライベートIPのことが多い）
+dns4=() dns6=()
+while read -r kw addr _; do
+  [ "$kw" = nameserver ] || continue
+  case "$addr" in *:*) dns6+=("${addr%%%*}") ;; *.*) dns4+=("$addr") ;; esac
+done < /etc/resolv.conf
+
+extra4=() extra6=()
+for a in ${SANDUX_HOST_ADDRS:-}; do
+  case "$a" in *:*) extra6+=("${a%%%*}") ;; *.*) extra4+=("$a") ;; esac
+done
+
+join() { local IFS=,; echo "$*"; }
+elements() { [ $# -gt 0 ] && echo "elements = { $(join "$@") }" || true; }
+
+upstream_rule=""
+if [ -n "${SANDUX_UPSTREAM_PROXY:-}" ]; then
+  up_host="${SANDUX_UPSTREAM_PROXY%:*}" up_port="${SANDUX_UPSTREAM_PROXY##*:}"
+  case "$up_host" in
+    *:*) upstream_rule="meta skuid $proxy_uid ip6 daddr ${up_host//[\[\]]/} tcp dport $up_port accept" ;;
+    *)   upstream_rule="meta skuid $proxy_uid ip daddr $up_host tcp dport $up_port accept" ;;
+  esac
+fi
+
+if [ "$mode" = research ]; then
+  dns_who=""            # 全員 DNS を引ける
+  final_accept="accept" # プライベート以外へは自由
+else
+  dns_who="meta skuid $proxy_uid"
+  final_accept="meta skuid $proxy_uid tcp dport { 80, 443 } accept"
+fi
+
+ruleset=$(cat <<NFT
+flush ruleset
+table inet sandux {
+  # どのモードでも届かせない宛先（168.63.129.16 は Azure の VM が使うホスト側の窓口。DNS 以外は塞ぐ）
+  set blocked4 {
+    type ipv4_addr; flags interval
+    elements = {
+      0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16,
+      172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15,
+      198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3,
+      168.63.129.16
+    }
+  }
+  set blocked6 {
+    type ipv6_addr; flags interval
+    elements = {
+      ::/127, ::ffff:0:0/96, 64:ff9b::/96, 64:ff9b:1::/48, 100::/64,
+      2001:db8::/32, fc00::/7, fe80::/10, ff00::/8
+    }
+  }
+  set host4 { type ipv4_addr; $(elements "${extra4[@]}") }
+  set host6 { type ipv6_addr; $(elements "${extra6[@]}") }
+  set dns4 { type ipv4_addr; $(elements "${dns4[@]}") }
+  set dns6 { type ipv6_addr; $(elements "${dns6[@]}") }
+
+  chain output {
+    type filter hook output priority filter; policy drop;
+    oif "lo" accept
+    ct state established,related accept
+    # IPv6 の近隣探索（これがないと IPv6 自体が使えない）
+    icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept
+    # DNS（research は全員、dev はプロキシだけ）
+    $dns_who ip daddr @dns4 meta l4proto { tcp, udp } th dport 53 accept
+    $dns_who ip6 daddr @dns6 meta l4proto { tcp, udp } th dport 53 accept
+    $upstream_rule
+    ip daddr @host4 counter reject with icmpx admin-prohibited
+    ip6 daddr @host6 counter reject with icmpx admin-prohibited
+    ip daddr @blocked4 counter reject with icmpx admin-prohibited
+    ip6 daddr @blocked6 counter reject with icmpx admin-prohibited
+    $final_accept
+    counter reject with icmpx admin-prohibited
+  }
+
+  chain input {
+    type filter hook input priority filter; policy drop;
+    iif "lo" accept
+    ct state established,related accept
+    icmpv6 type { nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept
+    tcp dport 6080 accept
+  }
+
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+  }
+}
+NFT
+)
+
+printf '%s\n' "$ruleset" | nft -f -
+echo "sandux: firewall applied (mode=$mode)"

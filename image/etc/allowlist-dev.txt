@@ -1,0 +1,43 @@
+# dev（開発）モードで行き先として許可するホスト（仮の案。中身はまだ決まっていません）
+#
+#   github.com        … そのホストだけ
+#   .githubusercontent.com … そのドメインとサブドメインすべて
+#
+# 許可した行き先へはデータも送れます。足すほど被害の範囲が広がります。
+# 起動時に足すときは: sandux start --allow example.com,.example.org
+
+# Claude Code（モデルのAPIとログイン）
+api.anthropic.com
+claude.ai
+platform.claude.com
+console.anthropic.com
+statsig.anthropic.com
+
+# GitHub
+github.com
+api.github.com
+codeload.github.com
+.githubusercontent.com
+
+# パッケージの配布元
+registry.npmjs.org
+pypi.org
+files.pythonhosted.org
+crates.io
+index.crates.io
+static.crates.io
+static.rust-lang.org
+sh.rustup.rs
+proxy.golang.org
+sum.golang.org
+nodejs.org
+mise.jdx.dev
+mise-versions.jdx.dev
+
+# 公式ドキュメント
+developer.mozilla.org
+docs.python.org
+doc.rust-lang.org
+docs.rs
+go.dev
+pkg.go.dev
