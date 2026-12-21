@@ -44,8 +44,9 @@ for mode in dev research; do
     echo "      title: $t"
     ex timeout 30 playwright-cli close >/dev/null 2>&1 || true
   else
-    ng "$mode: Chromium で開けない"
-    printf '%s\n' "$r" | tail -20 | sed 's/^/      /'
+    ng "$mode: Chromium で開けない: $(printf '%s' "$r" | grep -v '^\s*$' | tail -4 | tr '\n' ' ' | cut -c1-400)"
+    printf '%s\n' "$r" | tail -30 | sed 's/^/      /'
+    docker exec "$box" sh -c 'tail -5 /tmp/xvnc.log /tmp/novnc.log 2>/dev/null' | sed 's/^/      /'
   fi
 
   "$S" stop "$box" >/dev/null 2>&1 || true

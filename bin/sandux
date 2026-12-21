@@ -222,8 +222,13 @@ cmd_start() {
   "$CLI" run --detach --env-file "$sdir/env" "${args[@]}" "$IMAGE" >/dev/null
 
   # 起動を待つ（ファイアウォールが入らなければ箱は止まる）
-  for _ in $(seq 60); do
-    port_in_use "$port" && break
+  # Docker は箱の中が準備できる前からポートを受け付けるので、画面が実際に返るまで待つ
+  for _ in $(seq 120); do
+    if command -v curl >/dev/null 2>&1; then
+      curl -fs -o /dev/null --max-time 2 "http://127.0.0.1:$port/vnc.html" && break
+    else
+      port_in_use "$port" && { sleep 3; break; }
+    fi
     if ! ctr_running "$box"; then
       "$CLI" logs "$box" 2>&1 | tail -20 >&2 || true
       die "$box stopped during startup (see the log above)"
