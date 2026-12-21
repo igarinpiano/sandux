@@ -62,4 +62,108 @@ jobs:
             n_ok=$(grep -c '^OK ' "$f" || true); n_ng=$(grep -c '^NG ' "$f" || true)
             echo "::notice title=$f::OK $n_ok / NG $n_ng"
           done
+          # 失敗したときは、ログの最後の行も注釈に出す
+          if [ "${{ job.status }}" != success ]; then
+            for f in *.log; do
+              [ -f "$f" ] || continue
+              grep -v -e '^OK ' -e '^\s*$' "$f" | tail -4 | while read -r line; do echo "::error title=$f (tail)::$line"; done
+            done
+          fi
           docker image ls sandux --format '::notice title=image size::{{.Size}}'
+
+  # Podman（root なしで動かす。VPS で Docker の代わりに使う場合）
+  podman:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SANDUX_BACKEND: podman
+    steps:
+      # このリポジトリは SHA-256 形式なので actions/checkout が使えない。手で取り出す
+      - name: checkout
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          git init -q --object-format=sha256 .
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
+          git checkout -q FETCH_HEAD
+      - name: build
+        run: podman --version && bin/sandux build
+      - name: smoke test
+        run: |
+          set -o pipefail
+          tests/smoke.sh 2>&1 | tee podman-smoke.log
+      - name: network test (test-net)
+        if: always()
+        run: |
+          set -o pipefail
+          SANDUX_NO_OPEN=1 bin/sandux test-net 2>&1 | tee podman-nettest.log
+      - name: summary
+        if: always()
+        run: |
+          for f in *.log; do
+            [ -f "$f" ] || continue
+            grep -E '^(NG|SKIP) ' "$f" | while read -r line; do echo "::warning title=$f::$line"; done
+            n_ok=$(grep -c '^OK ' "$f" || true); n_ng=$(grep -c '^NG ' "$f" || true)
+            echo "::notice title=$f::OK $n_ok / NG $n_ng"
+          done
+          # 失敗したときは、ログの最後の行も注釈に出す
+          if [ "${{ job.status }}" != success ]; then
+            for f in *.log; do
+              [ -f "$f" ] || continue
+              grep -v -e '^OK ' -e '^\s*$' "$f" | tail -4 | while read -r line; do echo "::error title=$f (tail)::$line"; done
+            done
+          fi
+
+  # arm64（Apple silicon の Mac や arm の VPS 向け）。QEMU で動かすので、ビルドとツールの確認まで。
+  # QEMU（ユーザーモード）は nftables が使う netlink を通さないため、箱はファイアウォールを入れられず
+  # 起動を拒否する（遮断できないなら動かない、という意図どおりの動き）。遮断の実測は本物の arm64
+  # （M4 Mac など）で `bin/sandux test-net` を実行して確かめる
+  arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      SANDUX_BACKEND: docker
+      SANDUX_IMAGE: sandux:arm64
+    steps:
+      # このリポジトリは SHA-256 形式なので actions/checkout が使えない。手で取り出す
+      - name: checkout
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          git init -q --object-format=sha256 .
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
+          git checkout -q FETCH_HEAD
+      - name: set up QEMU
+        run: docker run --privileged --rm tonistiigi/binfmt --install arm64
+      - name: build (linux/arm64)
+        run: docker buildx build --platform linux/arm64 --load -t sandux:arm64 -f Containerfile .
+      - name: tools
+        run: |
+          set -o pipefail
+          docker run --rm --platform linux/arm64 --entrypoint bash sandux:arm64 -c '
+            set -e; uname -m
+            for c in "claude --version" "playwright-cli --version" "mise --version" "chromium --version" "nft --version"; do
+              if out=$($c 2>&1 | head -1); then echo "OK    arm64: $out"; else echo "NG    arm64: $c"; fi
+            done' 2>&1 | tee arm64-tools.log
+      - name: summary
+        if: always()
+        run: |
+          for f in *.log; do
+            [ -f "$f" ] || continue
+            grep -E '^(NG|SKIP) ' "$f" | while read -r line; do echo "::warning title=$f::$line"; done
+            n_ok=$(grep -c '^OK ' "$f" || true); n_ng=$(grep -c '^NG ' "$f" || true)
+            echo "::notice title=$f::OK $n_ok / NG $n_ng"
+          done
+          # 失敗したときは、ログの最後の行も注釈に出す
+          if [ "${{ job.status }}" != success ]; then
+            for f in *.log; do
+              [ -f "$f" ] || continue
+              grep -v -e '^OK ' -e '^\s*$' "$f" | tail -4 | while read -r line; do echo "::error title=$f (tail)::$line"; done
+            done
+          fi

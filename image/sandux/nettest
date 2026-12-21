@@ -61,7 +61,11 @@ must_open() {
   if tcp "$addr" "$port"; then ok "$1 $2 に届く"
   else
     case "$err" in
-      *"Network is unreachable"*|*"Cannot assign requested address"*|*"Address family not supported"*) skip "$1 $2 (このネットワークに IPv6 がない)" ;;
+      *"Network is unreachable"*|*"Cannot assign requested address"*|*"Address family not supported"*)
+        case "$addr" in
+          *:*) skip "$1 $2 (このネットワークに IPv6 がない)" ;;
+          *)   skip "$1 $2 (この環境では経路がなく、試せない: ${err##*: })" ;;
+        esac ;;
       *) ng "$1 $2 に届かない (${err##*: })" ;;
     esac
   fi
