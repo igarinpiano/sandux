@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck -S warning -s bash bin/sandux image/sandux/entrypoint image/sandux/firewall image/sandux/nettest image/sandux/session tests/*.sh
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        run: bin/sandux build
+        env:
+          SANDUX_BACKEND: docker
+      - name: smoke test
+        run: |
+          set -o pipefail
+          tests/smoke.sh 2>&1 | tee smoke.log
+      - name: network test (test-net)
+        if: always()
+        run: |
+          set -o pipefail
+          SANDUX_NO_OPEN=1 SANDUX_BACKEND=docker bin/sandux test-net 2>&1 | tee nettest.log
+      - name: summary
+        if: always()
+        run: |
+          # 結果の行を注釈にも出す（ログを開かなくても見えるように）
+          for f in smoke.log nettest.log; do
+            [ -f "$f" ] || continue
+            grep -E '^(NG|SKIP) ' "$f" | while read -r line; do echo "::warning title=$f::$line"; done
+            n_ok=$(grep -c '^OK ' "$f" || true); n_ng=$(grep -c '^NG ' "$f" || true)
+            echo "::notice title=$f::OK $n_ok / NG $n_ng"
+          done
+          docker image ls sandux --format '::notice title=image size::{{.Size}}'

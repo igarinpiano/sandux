@@ -1,0 +1,10 @@
+
+  sandux の箱です（ユーザー: agent / sudo なし）
+
+  claude                     Claude Code を起動する
+  playwright-cli open URL    ブラウザ（Chromium）を開く。画面の右側に出ます
+  sandux-nettest             通信の遮断を箱の中から確かめる
+  cat /etc/sandux/run/mode   いまのモード（dev / research）
+
+  割り込むときは、先にこの端末で Esc を押して Claude Code を止めてください。
+

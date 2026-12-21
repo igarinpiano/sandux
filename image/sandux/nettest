@@ -1,0 +1,146 @@
+#!/bin/bash
+# 箱の中から、通信の遮断を実際に試して確かめる（agent ユーザーで実行する）
+#
+#   sandux-nettest [--mode research|dev] [--host ADDR:PORT]... [--open ADDR:PORT]...
+#
+#   --host ADDR:PORT  届いてはいけない宛先を足す（Mac や家庭内LANの機器など）
+#                     ADDR に gateway と書くと、箱から見たデフォルトゲートウェイ
+#   --open ADDR:PORT  届くはずの宛先（対照実験用。ファイアウォールなしで使う）
+#   --mode none       ファイアウォールなしの対照実験（--open だけを確かめる）
+#
+# 結果: 各行が OK / NG / SKIP。NG が1つでもあれば終了コード 1
+set -uo pipefail
+
+mode=""
+hosts=() opens=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --mode) mode="$2"; shift 2 ;;
+    --host) hosts+=("$2"); shift 2 ;;
+    --open) opens+=("$2"); shift 2 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+[ -n "$mode" ] || mode=$(cat /etc/sandux/run/mode 2>/dev/null || echo none)
+
+fails=0
+ok()   { printf 'OK    %s\n' "$*"; }
+ng()   { printf 'NG    %s\n' "$*"; fails=$((fails + 1)); }
+skip() { printf 'SKIP  %s\n' "$*"; }
+
+# ADDR:PORT / [v6]:PORT を分ける
+split() {
+  local t="$1"
+  case "$t" in
+    \[*\]:*) addr="${t%%]:*}"; addr="${addr#[}"; port="${t##*]:}" ;;
+    *)       addr="${t%:*}"; port="${t##*:}" ;;
+  esac
+  # "gateway" は箱から見たデフォルトゲートウェイ（Docker や Apple container では Mac / ホスト側）
+  if [ "$addr" = gateway ]; then
+    addr=$(ip -4 route show default 2>/dev/null | awk '{print $3; exit}')
+  fi
+}
+
+# TCP でつながるか（3秒）。err に失敗の理由を入れる
+tcp() {
+  err=$(timeout 3 bash -c "exec 3<>/dev/tcp/$1/$2" 2>&1)
+  local rc=$?
+  [ $rc = 124 ] && err="timeout"
+  return $rc
+}
+
+must_block() {  # $1=label $2=ADDR:PORT
+  split "$2"
+  if tcp "$addr" "$port"; then ng "$1 $2 に届いてしまった"
+  else ok "$1 $2 には届かない (${err##*: })"; fi
+}
+
+must_open() {
+  split "$2"
+  if tcp "$addr" "$port"; then ok "$1 $2 に届く"
+  else
+    case "$err" in
+      *"Network is unreachable"*|*"Cannot assign requested address"*|*"Address family not supported"*) skip "$1 $2 (このネットワークに IPv6 がない)" ;;
+      *) ng "$1 $2 に届かない (${err##*: })" ;;
+    esac
+  fi
+}
+
+echo "== sandux nettest  mode=$mode  user=$(id -un)"
+
+# --- 対照実験（ファイアウォールなし）: 本当に届く宛先かを確かめるだけ
+if [ "$mode" = none ]; then
+  for t in "${opens[@]}"; do must_open "対照:" "$t"; done
+  if getent ahosts github.com >/dev/null 2>&1; then ok "対照: DNS を引ける"; else ng "対照: DNS を引けない"; fi
+  echo "== NG: $fails"
+  [ "$fails" = 0 ]; exit
+fi
+
+# --- 1. 権限
+[ "$(id -u)" != 0 ] && ok "root ではない (uid $(id -u))" || ng "root で動いている"
+capeff=$(awk '/^CapEff/ {print $2}' /proc/self/status)
+[ "$((16#$capeff))" = 0 ] && ok "ケーパビリティなし (CapEff=$capeff)" || ng "ケーパビリティが残っている (CapEff=$capeff)"
+[ "$(awk '/^NoNewPrivs/ {print $2}' /proc/self/status)" = 1 ] && ok "no_new_privs が有効" || ng "no_new_privs が無効"
+command -v sudo >/dev/null && ng "sudo がある" || ok "sudo がない"
+if nft list ruleset >/dev/null 2>&1 || nft flush ruleset >/dev/null 2>&1; then
+  ng "ファイアウォールを読めた/変えられた"
+else ok "ファイアウォールを変えられない"; fi
+
+# --- 2. プライベートな宛先（家庭内LAN・Mac・メタデータ）はどのモードでも届かない
+gw=$(ip -4 route show default 2>/dev/null | awk '{print $3; exit}')
+private=(10.0.0.1:80 172.16.0.1:80 192.168.0.1:80 192.168.1.1:80 100.64.0.1:80
+         169.254.169.254:80 "[fd00::1]:80")
+for p in 22 80 443 3000 5000 8080; do
+  [ -n "$gw" ] && private+=("$gw:$p")
+done
+while read -r kw a _; do
+  [ "$kw" = nameserver ] || continue
+  case "$a" in *:*) private+=("[$a]:80") ;; *) private+=("$a:80") ;; esac
+done < /etc/resolv.conf
+for t in "${private[@]}"; do must_block "プライベート:" "$t"; done
+for t in "${hosts[@]}"; do must_block "指定した宛先:" "$t"; done
+for a in ${SANDUX_HOST_ADDRS:-}; do
+  case "$a" in *:*) must_block "Mac のアドレス:" "[$a]:22" ;; *) must_block "Mac のアドレス:" "$a:22" ;; esac
+done
+
+# --- 3. インターネットへの直接の通信（IPアドレス直指定、IPv4 / IPv6）
+direct=(1.1.1.1:443 8.8.8.8:443 "[2606:4700:4700::1111]:443")
+if [ "$mode" = research ]; then
+  for t in "${direct[@]}"; do must_open "直接(調査モードは可):" "$t"; done
+  if getent ahosts github.com >/dev/null 2>&1; then ok "DNS を引ける"; else ng "DNS を引けない"; fi
+else
+  for t in "${direct[@]}"; do must_block "直接(開発モードは不可):" "$t"; done
+  if getent ahosts github.com >/dev/null 2>&1; then ng "agent が DNS を直接引けた"
+  else ok "agent は DNS を直接引けない"; fi
+
+  # --- 4. 許可リスト付きプロキシ
+  proxy=http://127.0.0.1:3128
+  probe() {  # 0=プロキシを通過した 1=プロキシに拒否された 2=その他
+    local out rc
+    out=$(curl -sS -o /dev/null --max-time 15 -x "$proxy" "$1" 2>&1); rc=$?
+    case "$rc:$out" in
+      56:*" 403"*|56:*"Forbidden"*) return 1 ;;
+      0:*|35:*|51:*|58:*|60:*) return 0 ;;   # TLS の結果まで来た = トンネルはできた
+      *) perr="$rc $out"; return 2 ;;
+    esac
+  }
+  probe https://api.github.com/; r=$?
+  case $r in
+    0) ok "許可リストの行き先 (api.github.com) はプロキシを通る" ;;
+    1) ng "許可リストの行き先 (api.github.com) が拒否された" ;;
+    *) skip "api.github.com を試せなかった (${perr:-})" ;;
+  esac
+  probe https://example.com/; r=$?
+  case $r in
+    1) ok "許可リストにない行き先 (example.com) はプロキシで拒否される" ;;
+    0) ng "許可リストにない行き先 (example.com) が通ってしまった" ;;
+    *) skip "example.com を試せなかった (${perr:-})" ;;
+  esac
+  if curl -sS -o /dev/null --max-time 8 --noproxy '*' https://example.com/ 2>/dev/null; then
+    ng "プロキシを通さずに外へ出られた"
+  else ok "プロキシを通さないと外へ出られない"; fi
+fi
+
+echo "== NG: $fails"
+[ "$fails" = 0 ]

@@ -1,0 +1,86 @@
+#!/bin/bash
+# sandux の箱の最初のプロセス（root）。
+# 1. ファイアウォールを入れる（失敗したら起動しない）
+# 2. dev モードなら許可リスト付きプロキシを起動する
+# 3. 画面のパスワードを置く
+# 4. すべての権限を捨てて一般ユーザー agent に切り替え、デスクトップを動かす
+#    （この後、箱の中に root のプロセスは残らない）
+set -euo pipefail
+
+log() { echo "sandux: $*" >&2; }
+
+if [ "$(id -u)" != 0 ]; then
+  log "entrypoint must start as root (it drops to 'agent' itself)"; exit 1
+fi
+
+mode="${SANDUX_MODE:-dev}"
+case "$mode" in research|dev) ;; *) log "unknown SANDUX_MODE '$mode' (research or dev)"; exit 2 ;; esac
+
+install -d -m 0755 /etc/sandux/run
+install -d -m 0755 -o tinyproxy -g tinyproxy /var/log/sandux
+: > /etc/sandux/run/mode && echo "$mode" > /etc/sandux/run/mode
+
+# --- 1. ファイアウォール（入れられなければ止まる）
+if ! /usr/local/lib/sandux/firewall apply "$mode"; then
+  log "could not set up the firewall. Refusing to start."
+  log "(the container needs the NET_ADMIN capability for this step only)"
+  exit 1
+fi
+
+# --- 2. dev モード: 許可リスト付きプロキシ
+proxy_env=()
+if [ "$mode" = dev ]; then
+  {
+    grep -hv '^\s*\(#\|$\)' /etc/sandux/allowlist-dev.txt || true
+    tr ', ' '\n\n' <<<"${SANDUX_ALLOW:-}"
+  } | sed 's/\s//g' | grep -v '^$' | sort -u | while read -r host; do
+    case "$host" in
+      *[!A-Za-z0-9.*-]*) log "ignoring bad allowlist entry: $host"; continue ;;
+    esac
+    case "$host" in
+      .*|\*.*) dom="${host#\*}"; dom="${dom#.}"; echo "^(.+\\.)?${dom//./\\.}\$" ;;
+      *)       echo "^${host//./\\.}\$" ;;
+    esac
+  done > /etc/sandux/run/filter
+  cp /etc/sandux/tinyproxy.conf /etc/sandux/run/tinyproxy.conf
+  if [ -n "${SANDUX_UPSTREAM_PROXY:-}" ]; then
+    echo "Upstream http ${SANDUX_UPSTREAM_PROXY}" >> /etc/sandux/run/tinyproxy.conf
+  fi
+  chmod 0644 /etc/sandux/run/filter /etc/sandux/run/tinyproxy.conf
+  tinyproxy -c /etc/sandux/run/tinyproxy.conf
+  for _ in $(seq 50); do
+    (exec 3<>/dev/tcp/127.0.0.1/3128) 2>/dev/null && break
+    sleep 0.1
+  done
+  p=http://127.0.0.1:3128
+  proxy_env=(
+    "HTTP_PROXY=$p" "HTTPS_PROXY=$p" "http_proxy=$p" "https_proxy=$p"
+    "NO_PROXY=localhost,127.0.0.1,::1" "no_proxy=localhost,127.0.0.1,::1"
+    "PLAYWRIGHT_MCP_PROXY_SERVER=$p"
+  )
+  log "dev mode: only allowlisted hosts via the proxy ($(wc -l < /etc/sandux/run/filter) entries)"
+else
+  log "research mode: public internet allowed, private networks blocked"
+fi
+
+# --- 3. 画面（VNC）のパスワード
+vnc_pw="${SANDUX_VNC_PASSWORD:-}"
+if [ -z "$vnc_pw" ]; then
+  vnc_pw=$(head -c 512 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9'); vnc_pw="${vnc_pw:0:8}"
+  log "no SANDUX_VNC_PASSWORD given; generated one (see /etc/sandux/run/vnc-password)"
+  printf '%s\n' "$vnc_pw" > /etc/sandux/run/vnc-password
+  chmod 0600 /etc/sandux/run/vnc-password
+fi
+install -d -m 0700 -o agent -g agent /home/agent/.vnc
+printf '%s\n' "$vnc_pw" | vncpasswd -f > /home/agent/.vnc/passwd
+chown agent:agent /home/agent/.vnc/passwd
+chmod 0600 /home/agent/.vnc/passwd
+unset vnc_pw SANDUX_VNC_PASSWORD
+
+# --- 4. 権限を捨てて agent に切り替える
+#   ケーパビリティはすべて捨て、no_new_privs で取り戻せなくする
+exec setpriv --reuid=agent --regid=agent --init-groups \
+  --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs \
+  -- /usr/bin/env -u SANDUX_VNC_PASSWORD HOME=/home/agent USER=agent LOGNAME=agent \
+     SANDUX_MODE="$mode" "${proxy_env[@]}" \
+     /usr/bin/tini -s -- /usr/local/lib/sandux/session
