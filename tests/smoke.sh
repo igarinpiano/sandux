@@ -44,7 +44,7 @@ for mode in dev research; do
     echo "      title: $t"
     ex timeout 30 playwright-cli close >/dev/null 2>&1 || true
   else
-    ng "$mode: Chromium で開けない: $(printf '%s' "$r" | grep -iE 'sandbox|fatal|error|denied|namespace' | grep -v 'temporary directories' | head -4 | tr '\n' ' ' | cut -c1-600)"
+    ng "$mode: Chromium で開けない: $(printf '%s' "$r" | grep -v -e 'temporary directories' -e '^\s*$' -e '^###' | head -4 | tr '\n' ' ' | cut -c1-600)"
     u=$(ex unshare --user --map-root-user true 2>&1) && echo "SKIP  $mode: 参考: user namespace は作れる" || echo "SKIP  $mode: 参考: user namespace を作れない: $u"
     printf '%s\n' "$r" | tail -30 | sed 's/^/      /'
     docker exec "$box" sh -c 'tail -5 /tmp/xvnc.log /tmp/novnc.log 2>/dev/null' | sed 's/^/      /'

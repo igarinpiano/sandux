@@ -201,6 +201,14 @@ cmd_start() {
               --env "SANDUX_MODE=$mode"
               --env "SANDUX_HOST_ADDRS=$(host_addrs)")
   [ -n "$allow" ] && args+=(--env "SANDUX_ALLOW=$allow")
+  if [ "$mode" = dev ]; then
+    # 箱の中のどのプロセスにも（後から exec したものにも）プロキシを使わせる
+    local p=http://127.0.0.1:3128 v
+    for v in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy PLAYWRIGHT_MCP_PROXY_SERVER; do
+      args+=(--env "$v=$p")
+    done
+    args+=(--env "NO_PROXY=localhost,127.0.0.1,::1" --env "no_proxy=localhost,127.0.0.1,::1")
+  fi
   # キーの値はコマンドラインに載せず、名前だけ渡す（値は環境変数から読まれる）
   [ -n "${ANTHROPIC_API_KEY:-}" ] && args+=(--env ANTHROPIC_API_KEY)
   [ -n "$disposable" ] && args+=(--rm)
