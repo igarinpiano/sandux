@@ -6,9 +6,9 @@ AIエージェントに「自分専用のパソコンを1台」渡す感覚で�
 
 Sandux の名前は、Sandbox と Linux を合わせたものから来ています。
 
-> **いまの状態（第1版）**: 設計書の「次の実装ステップ」のうち 1（イメージと起動スクリプト）と
-> 2（通信の遮断と実測）です。作業フォルダのコピーと差分の受け取り（`run` / `diff`）、
-> 自動停止はまだありません。遮断を自分の Mac で実測するまでは、公開済みのリポジトリだけで試してください。
+> **いまの状態**: 設計書の「次の実装ステップ」のうち 1（イメージと起動スクリプト）、2（通信の遮断と実測）、
+> 3 の一部（作業フォルダのコピーと差分の受け取り、取り込む前の検査、時間と費用の上限）です。
+> メモリ以外の上限（ディスク・通信量・ログ容量）と、Rust 製 CLI への置き換えはまだです。
 
 ## 中身
 
@@ -35,10 +35,12 @@ bin/sandux stop                  # 止める（使い捨ての箱は消える）
 bin/sandux reset lab             # 名前付きの箱を消して初期化
 bin/sandux list                  # 一覧
 bin/sandux test-net              # 通信の遮断を実測する
+bin/sandux run "やること"          # 作業を任せる（下の「作業を任せる」）
 ```
 
-- `ANTHROPIC_API_KEY` が設定されていれば、その値だけを箱に渡します。箱の中の AI から読めるので、
-  **専用のキーを短期間・低予算で**使い、作業後に失効させてください。イメージには入れません。
+- `ANTHROPIC_API_KEY` か `CLAUDE_CODE_OAUTH_TOKEN`（`claude setup-token` で作る）が設定されていれば、
+  その値だけを箱に渡します。箱の中の AI から読めるので、**専用のものを短期間・低予算で**使い、
+  作業後に失効させてください。イメージには入れません。
 - 画面は `127.0.0.1` だけで公開し、VNC のパスワード（起動ごとに生成）が必要です。
   パスワードは `~/.local/state/sandux/<箱>/vnc-password` に置きます。
 - 箱の中では、左の端末の tmux で作業します。割り込むときは先に `Esc` で Claude Code を止めてください。
@@ -56,6 +58,31 @@ bin/sandux test-net              # 通信の遮断を実測する
 Docker / Podman では、Chromium のサンドボックス（ユーザー名前空間）が既定の seccomp で止められるため、
 [`seccomp/chromium.json`](seccomp/chromium.json) を使います。中身は Docker（moby）の既定のプロファイルに、
 `clone` / `unshare` / `chroot` の許可だけを足したものです。Apple の `container` は箱ごとに軽量VMなので使いません。
+
+## 作業を任せる（run / diff / apply）
+
+```sh
+cd ~/src/myproject                       # git リポジトリの中で
+export CLAUDE_CODE_OAUTH_TOKEN=...       # claude setup-token で作ったもの（または ANTHROPIC_API_KEY）
+bin/sandux run "README の誤字を直して、テストを足して"
+bin/sandux diff                          # 受け取った差分の一覧と注意点
+bin/sandux apply                         # 確かめてから作業フォルダに取り込む（コミットはしない）
+```
+
+1. **コミット済みの内容だけ**を新しい使い捨ての箱にコピーします（`git archive HEAD`）。`.git` や、
+   `.env` などの未追跡・未コミットのファイルは入りません
+2. 箱の中で Claude Code が作業します（画面の tmux の「run」ウィンドウ。`sandux view` で見られます）
+3. 終わるか、時間の上限（既定 60 分、`--timeout`）か費用の上限（既定 $5、`--budget`）に届いたら止め、
+   **最初との差分だけ**を受け取って箱を消します。新しいファイル・削除・実行権限・シンボリックリンク・バイナリも差分に入ります
+4. `sandux diff` で、取り込む前に気をつけるものを知らせます：シンボリックリンク（指す先も）、実行ファイル、
+   バイナリ、サブモジュール、作業フォルダの外を指すパス、`.github/`、`package.json` や `Makefile` などビルドで動くもの、
+   `.envrc` や `mise.toml` などフォルダを開くと読まれる設定、シェルスクリプト
+5. `sandux apply` は `git apply` で取り込むだけです。`npm install`、ビルド、テストは自動では実行しません
+
+- Claude Code の許可の扱いは、既定で `auto` です（`--permission-mode` で変えられます）
+- 受け取ったものは `~/.local/state/sandux/runs/<日時>/` に残ります（`changes.patch`、`log.txt`、生のログ `stream.jsonl`）。一覧は `sandux runs`
+- `--command 'CMD'` で、Claude Code の代わりにシェルのコマンドを実行できます（試験用）
+- `--keep` を付けると、終わっても箱を消さずに残します
 
 ## Linux / VPS で使う
 
@@ -162,6 +189,8 @@ image/sandux/entrypoint    箱の最初のプロセス（ファイアウォー�
 image/sandux/firewall      nftables のルール
 image/sandux/session       デスクトップ（Xvnc / openbox / xterm+tmux / noVNC）
 image/sandux/nettest       箱の中から遮断を確かめる（sandux-nettest）
+image/sandux/agent-run     sandux run の作業を箱の中で1回動かす
+image/sandux/export        箱の中の変更を差分として書き出す
 image/etc/                 許可リストと tinyproxy の設定
 tests/smoke.sh             イメージの動作確認（CI）
 ```

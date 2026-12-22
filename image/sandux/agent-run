@@ -1,0 +1,40 @@
+#!/bin/bash
+# 箱の中で、渡された作業を1回だけ実行する（agent ユーザー、tmux の "run" ウィンドウで動く）。
+#   ~/.sandux-run/task     … Claude Code に渡す依頼文
+#   ~/.sandux-run/command  … 代わりに実行するシェルのコマンド（試験用など）
+#   ~/.sandux-run/env      … SANDUX_PERMISSION_MODE / SANDUX_BUDGET_USD
+# 終わると ~/.sandux-run/exit に終了コードを書く。外の bin/sandux はそれを待つ
+set -uo pipefail
+d="$HOME/.sandux-run"
+# shellcheck disable=SC1091
+[ -f "$d/env" ] && . "$d/env"
+cd /work || exit 1
+: > "$d/log"
+say() { printf '%s\n' "$*" | tee -a "$d/log"; }
+
+say "== sandux run: $(date '+%F %T')"
+if [ -f "$d/command" ]; then
+  say "== コマンドを実行します"
+  bash "$d/command" 2>&1 | tee -a "$d/log"
+  rc=${PIPESTATUS[0]}
+else
+  mode="${SANDUX_PERMISSION_MODE:-auto}"
+  args=(-p "$(cat "$d/task")" --permission-mode "$mode" --output-format stream-json --verbose)
+  [ -n "${SANDUX_BUDGET_USD:-}" ] && args+=(--max-budget-usd "$SANDUX_BUDGET_USD")
+  say "== Claude Code（許可の扱い: $mode、費用の上限: \$${SANDUX_BUDGET_USD:-なし}）"
+  # 生のログは stream.jsonl に残し、画面には読みやすくした行だけを出す
+  claude "${args[@]}" 2>&1 | tee "$d/stream.jsonl" | jq -R -r --unbuffered '
+    fromjson? //
+    {type: "raw"} |
+    if .type == "assistant" then
+      (.message.content[]? |
+        if .type == "text" then .text
+        elif .type == "tool_use" then "▶ \(.name) \(.input | tostring | .[0:300])"
+        else empty end)
+    elif .type == "result" then
+      "\n== 終了 (\(.subtype // "?"))  費用: $\(.total_cost_usd // "?")  ターン: \(.num_turns // "?")\n\(.result // "")"
+    else empty end' | tee -a "$d/log"
+  rc=${PIPESTATUS[0]}
+fi
+say "== 終了コード $rc"
+echo "$rc" > "$d/exit"
