@@ -50,9 +50,12 @@ RUN useradd --create-home --uid 1000 --shell /bin/bash agent \
 COPY image/etc/ /etc/sandux/
 COPY image/sandux/ /usr/local/lib/sandux/
 COPY image/agent-home/ /home/agent/
+# setuid / setgid を全部外す（su や passwd など。no_new_privs が付かない経路でも root に上がれないように）
 RUN chmod 0755 /usr/local/lib/sandux/* \
  && chown -R agent:agent /home/agent \
- && ln -s /usr/local/lib/sandux/nettest /usr/local/bin/sandux-nettest
+ && ln -s /usr/local/lib/sandux/nettest /usr/local/bin/sandux-nettest \
+ && find / -xdev \( -perm -4000 -o -perm -2000 \) -type f -exec chmod ug-s {} + \
+ && test -z "$(find / -xdev \( -perm -4000 -o -perm -2000 \) -type f)"
 
 # Claude Code の自動更新は止める（/usr/local は root のもの。更新はイメージの再ビルドで）
 # Playwright CLI は Debian の chromium を使い、サンドボックスを有効にしたまま動かす
