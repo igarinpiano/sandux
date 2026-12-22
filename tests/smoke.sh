@@ -54,5 +54,38 @@ for mode in dev research; do
   "$S" stop "$box" >/dev/null 2>&1 || true
 done
 
+# sandux run: コピーを渡して差分を受け取る（Claude Code の代わりにコマンドで）
+echo "### run"
+repo=$(mktemp -d)
+git -C "$repo" init -q
+echo hello > "$repo/README.md"; echo keep > "$repo/keep.txt"; echo 'SECRET=1' > "$repo/.env"
+git -C "$repo" add README.md keep.txt
+git -C "$repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm init
+out=$("$S" run --repo "$repo" --timeout 3 --command \
+  'test ! -e .env && echo NOENV; echo new > new.txt; ln -s /etc/passwd link; chmod +x README.md; rm keep.txt' 2>&1)
+echo "$out" | tail -25
+run=$(echo "$out" | awk '/^run:/ {print $2}')
+p="${XDG_STATE_HOME:-$HOME/.local/state}/sandux/runs/$run/changes.patch"
+grep -q NOENV "$(dirname "$p")/log.txt" && ok "run: .env（未追跡）は箱に入らない" || ng "run: .env が箱に入った"
+grep -q '^+++ b/new.txt' "$p" && ok "run: 新しいファイルが差分に入る" || ng "run: 新しいファイルが差分にない"
+grep -q '^deleted file mode' "$p" && ok "run: 削除が差分に入る" || ng "run: 削除が差分にない"
+echo "$out" | grep -q 'link -> /etc/passwd' && ok "run: リンクの指す先を知らせる" || ng "run: リンクの指す先が出ない"
+echo "$out" | grep -q '実行ファイル' && ok "run: 実行権限の変化を知らせる" || ng "run: 実行権限の変化が出ない"
+[ -z "$("$CLI" ps -q --filter name=sandux-tmp)" ] && ok "run: 終わったら箱が消える" || ng "run: 箱が残っている"
+
+# 時間の上限
+out=$("$S" run --repo "$repo" --timeout 1 --command 'echo early > early.txt; sleep 600' 2>&1)
+echo "$out" | grep -q '(timeout' && echo "$out" | grep -q 'early.txt' && ok "run: 時間の上限で止まり、途中までの差分を受け取る" || { ng "run: 時間の上限が効かない"; echo "$out" | tail -10; }
+
+# Claude Code の起動まで（本物のキーはないので、API の手前で失敗して終わることだけ確かめる）
+out=$(ANTHROPIC_API_KEY=sk-ant-dummy "$S" run --repo "$repo" --timeout 3 "README を読んで" 2>&1)
+run=$(echo "$out" | awk '/^run:/ {print $2}')
+log="${XDG_STATE_HOME:-$HOME/.local/state}/sandux/runs/$run/log.txt"
+if grep -q '^== 終了 (' "$log" 2>/dev/null && echo "$out" | grep -q '^run: .*(done, exit'; then
+  ok "run: Claude Code を起動し、終わりを受け取れる"
+else
+  ng "run: Claude Code の起動を確かめられない: $(tail -3 "$log" 2>/dev/null | tr '\n' ' ' | cut -c1-300)"; echo "$out" | tail -8
+fi
+
 echo "== NG: $fails"
 [ "$fails" = 0 ]

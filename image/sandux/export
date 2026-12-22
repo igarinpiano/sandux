@@ -1,0 +1,11 @@
+#!/bin/bash
+# /work の変更を、最初に渡された内容との差分（git のパッチ）として標準出力に書く。
+# 新しく作ったファイル、消したファイル、実行権限、シンボリックリンク、バイナリも含む。
+# .git の中身（フックや設定）は差分に入らない
+#   export BASE_COMMIT   （外の bin/sandux が最初に記録したコミット）
+set -euo pipefail
+base="${1:?usage: export BASE_COMMIT}"
+cd /work
+g() { git -c core.hooksPath=/dev/null -c core.fsmonitor= -c core.autocrlf=false "$@"; }
+g add -A >/dev/null 2>&1
+g diff --cached --binary --no-color --no-ext-diff --no-textconv --no-renames "$base"

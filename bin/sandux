@@ -30,11 +30,25 @@ sandux — AIエージェント用の隔離された Linux の箱
   sandux stop [BOX]                止める（使い捨ての箱は消える）
   sandux reset NAME                名前付きの箱を消して初期化する
   sandux list                      箱の一覧
+  sandux run [オプション] "やること"
+                                   コミット済みの作業フォルダのコピーを新しい箱に渡し、Claude Code に作業させ、
+                                   差分だけを受け取る（箱は終わったら消える）
+      --mode dev|research          既定は dev
+      --timeout MIN                時間の上限（分、既定 60）。届いたら箱ごと止める
+      --budget USD                 費用の上限（既定 5）。0 で上限なし
+      --permission-mode MODE       Claude Code の許可の扱い（既定 auto）
+      --command 'CMD'              Claude Code の代わりにシェルのコマンドを実行する（試験用）
+      --repo DIR                   作業フォルダ（既定は今いる git リポジトリ）
+      --keep                       終わっても箱を消さない（画面で確かめたいとき）
+  sandux runs                      これまでの run の一覧
+  sandux diff [RUN]                受け取った差分の一覧と注意点を出す（既定は最新の run）
+  sandux apply [RUN]               差分を作業フォルダに取り込む（確認してから。実行やビルドはしない）
   sandux test-net [--lan ADDR:PORT]...
                                    通信の遮断を実測する（Mac 側に待ち受けを立てて試す）
 
   BOX を省くと、動いている箱が1つならそれを使います。
-  ANTHROPIC_API_KEY が設定されていれば、その値だけを箱に渡します（専用の短期キーを推奨）。
+  ANTHROPIC_API_KEY か CLAUDE_CODE_OAUTH_TOKEN（claude setup-token で作る）が設定されていれば、
+  その値だけを箱に渡します（専用の短期のものを推奨）。
   バックエンドは自動選択（macOS の Apple container → docker → podman）。
   SANDUX_BACKEND=apple|docker|podman で指定できます。
 EOF
@@ -87,6 +101,10 @@ ctr_remove() {
 ctr_exec_it() {  # agent ユーザーで対話的に実行
   local box="$1"; shift
   "$CLI" exec -it --user agent "$box" "$@"
+}
+ctr_exec_in() {  # 標準入力を箱に渡す
+  local box="$1"; shift
+  "$CLI" exec -i --user agent "$box" "$@"
 }
 ctr_exec() {
   local box="$1"; shift
@@ -211,6 +229,7 @@ cmd_start() {
   fi
   # キーの値はコマンドラインに載せず、名前だけ渡す（値は環境変数から読まれる）
   [ -n "${ANTHROPIC_API_KEY:-}" ] && args+=(--env ANTHROPIC_API_KEY)
+  [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && args+=(--env CLAUDE_CODE_OAUTH_TOKEN)
   [ -n "$disposable" ] && args+=(--rm)
   local c
   case "$BACKEND" in
@@ -246,6 +265,7 @@ cmd_start() {
     fi
     sleep 0.5
   done
+  LAST_BOX="$box"
   cmd_view "$box"
 }
 
@@ -355,6 +375,203 @@ cmd_test_net() {
   return $rc
 }
 
+# ---------------------------------------------------------------- run / diff / apply
+# 作業フォルダはコピーで渡し、差分だけを受け取る。
+#   1. git archive HEAD（コミット済みの内容だけ。.git や未追跡の .env などは入らない）を新しい箱に渡す
+#   2. 箱の中で git の起点を作り、Claude Code（または --command）を tmux の run ウィンドウで動かす
+#   3. 終わるか時間の上限に届いたら、起点との差分（新しいファイル・削除・権限・リンクを含む）を受け取る
+#   4. 箱を消す。取り込みは sandux diff で中身を見てから sandux apply で
+RUNS_DIR="$STATE_DIR/runs"
+
+cmd_run() {
+  local mode=dev allow="" timeout=60 budget=5 pmode=auto command="" repo="." keep="" task=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --mode)    mode="$2"; shift 2 ;;
+      --allow)   allow="$2"; shift 2 ;;
+      --timeout) timeout="$2"; shift 2 ;;
+      --budget)  budget="$2"; shift 2 ;;
+      --permission-mode) pmode="$2"; shift 2 ;;
+      --command) command="$2"; shift 2 ;;
+      --repo)    repo="$2"; shift 2 ;;
+      --keep)    keep=1; shift ;;
+      --) shift; task="$*"; break ;;
+      -*) die "unknown option for run: $1" ;;
+      *)  task="$*"; break ;;
+    esac
+  done
+  [ -n "$task$command" ] || die 'usage: sandux run "やること"  (or --command CMD)'
+  case "$timeout" in ''|*[!0-9]*) die "--timeout is minutes (a whole number)" ;; esac
+  if [ -z "$command" ] && [ -z "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+    die "set ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN (claude setup-token) for Claude Code in the box"
+  fi
+
+  local top base id rdir
+  top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || die "$repo is not inside a git repository"
+  base=$(git -C "$top" rev-parse HEAD) || die "the repository has no commits"
+  if [ -n "$(git -C "$top" status --porcelain)" ]; then
+    info "note: uncommitted changes are NOT copied into the box (only the last commit is)"
+  fi
+  id="$(date +%Y%m%d-%H%M%S)"
+  rdir="$RUNS_DIR/$id"
+  mkdir -p "$rdir"; chmod 700 "$STATE_DIR" "$RUNS_DIR"
+  echo "$top" > "$rdir/repo"
+  echo "$base" > "$rdir/base"
+  echo "$mode" > "$rdir/mode"
+  printf '%s\n' "${task:-$command}" > "$rdir/task"
+  git -C "$top" archive --format=tar HEAD > "$rdir/base.tar"
+
+  # 箱を起動（使い捨て）
+  local sargs=(--mode "$mode")
+  [ -n "$allow" ] && sargs+=(--allow "$allow")
+  cmd_start "${sargs[@]}"
+  local box="$LAST_BOX"
+  echo "$box" > "$rdir/box"
+
+  # コピーを渡し、git の起点を作る
+  ctr_exec_in "$box" tar -x -C /work < "$rdir/base.tar"
+  local bc
+  bc=$(ctr_exec "$box" sh -c 'cd /work && git init -q && git add -A &&
+    git -c user.name=sandux -c user.email=sandux@localhost -c commit.gpgsign=false \
+      commit -q --allow-empty -m "sandux: base" && git rev-parse HEAD') || die "could not prepare /work in the box"
+
+  # 依頼を置いて、画面の tmux に run ウィンドウを開いて動かす
+  ctr_exec "$box" mkdir -p /home/agent/.sandux-run
+  if [ -n "$command" ]; then
+    printf '%s\n' "$command" | ctr_exec_in "$box" sh -c 'cat > /home/agent/.sandux-run/command'
+  else
+    printf '%s\n' "$task" | ctr_exec_in "$box" sh -c 'cat > /home/agent/.sandux-run/task'
+  fi
+  local b=""
+  [ "$budget" != 0 ] && b="$budget"
+  printf 'SANDUX_PERMISSION_MODE=%q\nSANDUX_BUDGET_USD=%q\n' "$pmode" "$b" |
+    ctr_exec_in "$box" sh -c 'cat > /home/agent/.sandux-run/env'
+  ctr_exec "$box" tmux new-window -t main -n run /usr/local/lib/sandux/agent-run
+
+  info "run $id is working in $box (limit ${timeout} min). Watch it with: sandux view $box"
+  local waited=0 status="done"
+  while :; do
+    if ctr_exec "$box" test -f /home/agent/.sandux-run/exit 2>/dev/null; then break; fi
+    if ! ctr_running "$box"; then status="box-stopped"; break; fi
+    if [ "$waited" -ge $((timeout * 60)) ]; then status=timeout; break; fi
+    sleep 5; waited=$((waited + 5))
+  done
+  [ "$status" = timeout ] && info "time limit reached (${timeout} min); stopping the work and taking what is there"
+  echo "$status" > "$rdir/status"
+
+  # 差分とログを受け取る（箱が止まっていたら受け取れない）
+  if [ "$status" != box-stopped ]; then
+    ctr_exec "$box" cat /home/agent/.sandux-run/exit > "$rdir/exit" 2>/dev/null || true
+    ctr_exec "$box" cat /home/agent/.sandux-run/log > "$rdir/log.txt" 2>/dev/null || true
+    ctr_exec "$box" cat /home/agent/.sandux-run/stream.jsonl > "$rdir/stream.jsonl" 2>/dev/null || true
+    ctr_exec "$box" /usr/local/lib/sandux/export "$bc" > "$rdir/changes.patch" || info "could not export the changes"
+  else
+    info "the box stopped before the work finished; nothing to take"
+  fi
+  rm -f "$rdir/base.tar"
+
+  if [ -n "$keep" ]; then
+    info "keeping $box (sandux stop $box when done)"
+  else
+    ctr_remove "$box"; rm -rf "$(state "$box")"
+  fi
+  echo
+  local rc
+  rc=$(cat "$rdir/exit" 2>/dev/null || true)
+  echo "run: $id  ($status, exit ${rc:-?})"
+  cmd_diff "$id"
+}
+
+pick_run() {
+  local r="${1:-}"
+  [ -d "$RUNS_DIR" ] || die "no runs yet"
+  if [ -z "$r" ]; then
+    r=$(ls -1 "$RUNS_DIR" | tail -1)
+    [ -n "$r" ] || die "no runs yet"
+  fi
+  [ -d "$RUNS_DIR/$r" ] || die "no such run: $r"
+  echo "$RUNS_DIR/$r"
+}
+
+cmd_runs() {
+  local d
+  [ -d "$RUNS_DIR" ] || { echo "no runs yet"; return; }
+  for d in "$RUNS_DIR"/*/; do
+    [ -d "$d" ] || continue
+    printf '%-17s %-12s %s\n' "$(basename "$d")" "$(cat "$d/status" 2>/dev/null || echo ?)" \
+      "$(head -1 "$d/task" 2>/dev/null | cut -c1-60)"
+  done
+}
+
+# 差分を、取り込む前に見るための一覧と注意点。
+# 解析には手元の git apply を使う（取り込むときと同じ読み方なので、ここに出ないものは取り込まれない）
+cmd_diff() {
+  local rdir p
+  rdir=$(pick_run "${1:-}")
+  p="$rdir/changes.patch"
+  echo "== $(basename "$rdir")  依頼: $(head -1 "$rdir/task" | cut -c1-70)"
+  if [ ! -s "$p" ]; then echo "変更はありません"; return 0; fi
+
+  local numstat summary
+  numstat=$(git apply --numstat "$p") || die "the patch could not be read"
+  summary=$(git apply --summary "$p")
+  echo "-- 変わったファイル（追加 / 削除 行数）"
+  printf '%s\n' "$numstat" | awk -F'\t' '{ if ($1 == "-") printf "  bin   %s\n", $3; else printf "  +%-4s -%-4s %s\n", $1, $2, $3 }'
+  [ -n "$summary" ] && printf '%s\n' "$summary" | sed 's/^/  /'
+
+  local warns="" path
+  w() { warns="${warns}  ⚠ $*"$'\n'; }
+  if printf '%s\n' "$summary" | grep -q ' 120000 '; then
+    w "シンボリックリンクがある（指す先を確かめる）"
+    warns="${warns}$(awk '/^diff --git /{p=$4; sub(/^b\//,"",p); l=0}
+      /^(new file mode|new mode) 120000/{l=1}
+      l && /^\+[^+]/{print "      " p " -> " substr($0,2); l=0}' "$p")"$'\n'
+  fi
+  printf '%s\n' "$summary" | grep -q ' 160000 ' && w "サブモジュールの変更がある"
+  printf '%s\n' "$summary" | grep -q '100755' && w "実行ファイル（実行権限）が増えた・変わった"
+  printf '%s\n' "$numstat" | grep -q '^-	-	' && w "バイナリファイルがある（中身を確かめられない）"
+  while IFS=$'\t' read -r _ _ path; do
+    case "$path" in
+      /*|../*|*/../*|..) w "作業フォルダの外を指すパス: $path" ;;
+      .git/*|*/.git/*) w "Git の中身を変えようとしている: $path" ;;
+      .github/*) w "GitHub Actions など、GitHub 上で動くもの: $path" ;;
+      .gitattributes|*/.gitattributes|.gitmodules|.gitignore) w "Git の設定ファイル: $path" ;;
+      .envrc|*/.envrc|.vscode/*|.idea/*|mise.toml|.mise.toml|*/mise.toml|.tool-versions|.pre-commit-config.yaml)
+        w "フォルダを開いたときや道具が自動で読む設定: $path" ;;
+      package.json|*/package.json|Makefile|*/Makefile|justfile|build.rs|*/build.rs|setup.py|pyproject.toml|*/pyproject.toml|Cargo.toml|*/Cargo.toml|Containerfile|Dockerfile)
+        w "ビルドやインストールのときに動くもの: $path" ;;
+      *.sh|*.command|*.zsh|*.bash) w "シェルスクリプト: $path" ;;
+    esac
+  done <<EOF2
+$numstat
+EOF2
+  if [ -n "$warns" ]; then
+    echo "-- 取り込む前に確かめること"
+    printf '%s' "$warns"
+  fi
+  echo "-- 差分の全文: $p"
+  echo "   取り込むには: sandux apply $(basename "$rdir")（npm install やビルドは自動では実行しません）"
+}
+
+cmd_apply() {
+  local rdir p top base
+  rdir=$(pick_run "${1:-}")
+  p="$rdir/changes.patch"
+  [ -s "$p" ] || die "no changes in $(basename "$rdir")"
+  top=$(cat "$rdir/repo"); base=$(cat "$rdir/base")
+  cmd_diff "$(basename "$rdir")"
+  echo
+  if [ "$(git -C "$top" rev-parse HEAD)" != "$base" ]; then
+    info "note: $top has moved on since this run started (the patch may not apply cleanly)"
+  fi
+  git -C "$top" apply --check "$p" || die "the patch does not apply to $top; nothing was changed"
+  printf '%s に取り込みますか？ [y/N] ' "$top"
+  local a; read -r a
+  case "$a" in y|Y|yes) ;; *) echo "取り込みませんでした"; return 0 ;; esac
+  git -C "$top" apply "$p"
+  echo "取り込みました（まだコミットしていません。git diff で確かめてください）"
+}
+
 # ---------------------------------------------------------------- main
 cmd="${1:-start}"
 case "$cmd" in
@@ -371,7 +588,10 @@ case "$cmd" in
   reset)    cmd_reset "$@" ;;
   list|ls)  cmd_list ;;
   test-net) cmd_test_net "$@" ;;
-  run|diff) die "'$cmd' is not built yet (step 3 of the design: copy in, diff out)" ;;
+  run)      cmd_run "$@" ;;
+  runs)     cmd_runs ;;
+  diff)     cmd_diff "$@" ;;
+  apply)    cmd_apply "$@" ;;
   help|-h|--help) usage ;;
   *) usage >&2; exit 2 ;;
 esac
