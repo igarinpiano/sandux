@@ -85,7 +85,12 @@ fi
 [ "$(id -u)" != 0 ] && ok "root ではない (uid $(id -u))" || ng "root で動いている"
 capeff=$(awk '/^CapEff/ {print $2}' /proc/self/status)
 [ "$((16#$capeff))" = 0 ] && ok "ケーパビリティなし (CapEff=$capeff)" || ng "ケーパビリティが残っている (CapEff=$capeff)"
-[ "$(awk '/^NoNewPrivs/ {print $2}' /proc/self/status)" = 1 ] && ok "no_new_privs が有効" || ng "no_new_privs が無効"
+# AI が動く箱の本体（PID 1 から下のプロセス）に no_new_privs が付いているか。
+# この試験は外から exec で入るので、自分自身ではなく PID 1 を見る
+[ "$(awk '/^NoNewPrivs/ {print $2}' /proc/1/status)" = 1 ] && ok "箱の本体に no_new_privs が付いている" || ng "箱の本体に no_new_privs が付いていない"
+# setuid / setgid のファイルがないか（no_new_privs がない経路でも root に上がれないように）
+suid=$(find / -xdev \( -perm -4000 -o -perm -2000 \) -type f 2>/dev/null | head -5)
+[ -z "$suid" ] && ok "setuid / setgid のファイルがない" || ng "setuid / setgid のファイルがある: $(echo $suid)"
 command -v sudo >/dev/null && ng "sudo がある" || ok "sudo がない"
 if nft list ruleset >/dev/null 2>&1 || nft flush ruleset >/dev/null 2>&1; then
   ng "ファイアウォールを読めた/変えられた"

@@ -91,7 +91,7 @@ SANDUX_BACKEND=podman bin/sandux  # Podman を使うとき（指定しなけれ�
 | Linux x86_64 + Docker | CI（GitHub Actions, Ubuntu 24.04）でビルド・動作確認・遮断の実測 |
 | Linux x86_64 + Podman（root なし） | CI で同じ確認 |
 | Linux arm64 | CI で QEMU を使ってビルドし、Claude Code・Chromium・playwright-cli・mise・nft が動くことを確認。遮断の実測は QEMU ではできない（nftables が使う netlink を QEMU が通さず、箱は起動を拒否する）ので、本物の arm64 で `test-net` を実行して確かめる |
-| Mac（Apple container） | まだ |
+| Mac（Apple container） | M4 MacBook Air（macOS 27.2.1）でビルドと遮断の実測。IPv6 のある回線で、Mac の IPv4 / IPv6 アドレスと家庭内LANに届かないことを確認（2026年12月22日）。ビルドには空きが20GBほど要る |
 | Windows | まだ。WSL2 の Ubuntu の中から Docker で `bin/sandux` を動かせば、Linux とほぼ同じになる想定。PowerShell から直接は使えない（起動スクリプトが bash のため） |
 
 ## 2つのモードと通信ルール
@@ -137,11 +137,10 @@ Mac の `localhost` だけで待ち受けているサービスは、そもそも
 
 ### 確かめたこと・まだのこと
 
-- 確かめた（Linux + Docker）: 遮断・権限の切り替え・プロキシ・画面の仕組みを、同じスクリプトを載せた
-  Ubuntu の試験用イメージで実測（対照実験で届いた待ち受けが、両モードとも届かなくなる。開発モードで
-  許可リスト外が拒否される、など）。本物の Debian イメージのビルドと動作は GitHub Actions（`tests/smoke.sh`）で確かめます
-- **まだ**: Apple の `container` での起動と実測（`--cap-add` に対応しているか、`--env` の扱い、
-  `container build` でのベースの取り直しなど）。M4 Mac での RAM / CPU の測り直し。IPv6 のある回線での実測
+- 確かめた: Linux（Docker / Podman）は GitHub Actions でビルド・動作確認・遮断の実測。Mac（Apple container）は
+  M4 MacBook Air でビルドと遮断の実測（IPv6 を含む）。上の表を参照
+- **まだ**: Mac での画面（noVNC）と Chromium の動作確認。M4 Mac での RAM / CPU の測り直し。
+  `container build` でのベースの取り直し
 
 ## 安全の境界
 
