@@ -1,0 +1,44 @@
+#!/usr/bin/python3 -I
+"""agent に付ける seccomp フィルター（BPF）を標準出力に書く。イメージを作るときに1回だけ動かす。
+
+止めるもの:
+  socket(AF_VSOCK, ...)  VM とホスト（や VM を管理するプロセス）をつなぐ通信路。IP ではないので
+                         nftables では塞げない
+  io_uring_setup         ソケットを seccomp に見えない形で作れるので、一緒に止める
+ほかのシステムコールには触らない（Docker / Podman では既定のプロファイルがさらに絞っている）。
+"""
+import struct
+import sys
+
+LD, JEQ, RET = 0x20, 0x15, 0x06     # BPF_LD|W|ABS, BPF_JMP|JEQ|K, BPF_RET|K
+NR, ARCH, ARG0 = 0, 4, 16           # struct seccomp_data の中の位置（リトルエンディアン）
+ALLOW, ERRNO = 0x7FFF0000, 0x00050000
+X86_64, AARCH64 = 0xC000003E, 0xC00000B7
+AF_VSOCK, EAFNOSUPPORT, ENOSYS = 40, 97, 38
+IO_URING_SETUP = 425                # x86_64 と arm64 で同じ番号
+
+# (ラベル, 命令, 値, 真のときの行き先, 偽のときの行き先)。行き先が None なら次の行
+prog = [
+    ("", LD, ARCH, None, None),
+    ("", JEQ, X86_64, "x86", "not_x86"),
+    ("x86", LD, NR, None, None),
+    ("", JEQ, 41, "socket", "other"),
+    ("not_x86", JEQ, AARCH64, "arm", "allow"),
+    ("arm", LD, NR, None, None),
+    ("", JEQ, 198, "socket", "other"),
+    ("socket", LD, ARG0, None, None),
+    ("", JEQ, AF_VSOCK, "no_vsock", "allow"),
+    ("other", JEQ, IO_URING_SETUP, "no_uring", "allow"),
+    ("allow", RET, ALLOW, None, None),
+    ("no_vsock", RET, ERRNO | EAFNOSUPPORT, None, None),
+    ("no_uring", RET, ERRNO | ENOSYS, None, None),
+]
+at = {label: i for i, (label, *_) in enumerate(prog) if label}
+
+
+def jump(i, to):
+    return at[to] - i - 1 if to else 0
+
+
+for i, (_, code, k, yes, no) in enumerate(prog):
+    sys.stdout.buffer.write(struct.pack("<HBBI", code, jump(i, yes), jump(i, no), k))

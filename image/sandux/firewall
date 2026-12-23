@@ -2,24 +2,53 @@
 # 箱の中のファイアウォール（nftables）。entrypoint が root のうちに1回だけ呼ぶ。
 #
 #   firewall apply research|dev
+#   firewall hosts "ADDR[/LEN] ..."   動いている箱の「塞ぐアドレス」を入れ替える（外の bin/sandux が
+#                                     root で呼ぶ。Mac が別のネットワークに移ったときのため）
 #
 # ・家庭内LAN・Mac本体・リンクローカル・クラウドのメタデータなど、プライベートな宛先へは
 #   どのモードでも出さない（IPv4 と IPv6 の両方。IPアドレス直指定でも同じ）
 # ・research: それ以外のインターネットには自由に出られる
 # ・dev:      外へ出られるのは許可リスト付きプロキシ（tinyproxy の利用者）だけ。
 #             AI（agent）は DNS も直接は引けず、プロキシ以外の通信はすべて拒否
-# ・受信は noVNC のポート（6080）だけ
+# ・受信は noVNC のポート（6080）だけ。そこから返事をしてよいのは画面の係（sandux-web）だけ。
+#   AI が 6080 番を乗っ取って偽のページを見せ、Mac のブラウザを通信の抜け道にするのを防ぐ
 #
-# 追加で塞ぐアドレス:  SANDUX_HOST_ADDRS="203.0.113.5 2001:db8::5"（Mac の IP など）
+# 追加で塞ぐアドレス:  SANDUX_HOST_ADDRS="203.0.113.5/24 2001:db8::5/64"（Mac の IP など）
+#   /LEN を付けると、同じネットワークにいる機器もまとめて塞ぐ。家庭内LANの機器は IPv6 では
+#   グローバルアドレスを持つので、fc00::/7 などを塞ぐだけでは足りない
 # 上流プロキシ（任意）: SANDUX_UPSTREAM_PROXY="10.0.0.2:3128"（IPアドレス:ポート）
 set -euo pipefail
 
+join() { local IFS=,; echo "$*"; }
+elements() { [ $# -gt 0 ] && echo "elements = { $(join "$@") }" || true; }
+
+extra4=() extra6=()
+split_hosts() {  # "ADDR[/LEN] ..." を extra4 / extra6 に分ける
+  local a
+  for a in $1; do
+    case "$a" in *:*) extra6+=("$a") ;; *.*) extra4+=("$a") ;; esac
+  done
+}
+
+case "${1:-}" in
+  apply) ;;
+  hosts)
+    split_hosts "${2:-}"
+    {
+      echo "flush set inet sandux host4"
+      echo "flush set inet sandux host6"
+      [ ${#extra4[@]} = 0 ] || echo "add element inet sandux host4 { $(join "${extra4[@]}") }"
+      [ ${#extra6[@]} = 0 ] || echo "add element inet sandux host6 { $(join "${extra6[@]}") }"
+    } | nft -f -
+    exit ;;
+  *) echo 'usage: firewall apply research|dev | firewall hosts "ADDR[/LEN] ..."' >&2; exit 2 ;;
+esac
+
 mode="${2:-}"
-[ "${1:-}" = apply ] || { echo "usage: firewall apply research|dev" >&2; exit 2; }
 case "$mode" in research|dev) ;; *) echo "firewall: unknown mode '$mode'" >&2; exit 2 ;; esac
 
-proxy_user=tinyproxy
-proxy_uid=$(id -u "$proxy_user")
+proxy_uid=$(id -u tinyproxy)
+web_uid=$(id -u sandux-web)
 
 # /etc/resolv.conf のネームサーバー（DNS の53番だけ許可する。プライベートIPのことが多い）
 dns4=() dns6=()
@@ -28,13 +57,7 @@ while read -r kw addr _; do
   case "$addr" in *:*) dns6+=("${addr%%%*}") ;; *.*) dns4+=("$addr") ;; esac
 done < /etc/resolv.conf
 
-extra4=() extra6=()
-for a in ${SANDUX_HOST_ADDRS:-}; do
-  case "$a" in *:*) extra6+=("${a%%%*}") ;; *.*) extra4+=("$a") ;; esac
-done
-
-join() { local IFS=,; echo "$*"; }
-elements() { [ $# -gt 0 ] && echo "elements = { $(join "$@") }" || true; }
+split_hosts "${SANDUX_HOST_ADDRS:-}"
 
 upstream_rule=""
 if [ -n "${SANDUX_UPSTREAM_PROXY:-}" ]; then
@@ -66,20 +89,22 @@ table inet sandux {
       168.63.129.16
     }
   }
+  # IPv4 のアドレスを中に埋め込めるもの（::/96、NAT64、Teredo 2001::/32、6to4 2002::/16）も塞ぐ
   set blocked6 {
     type ipv6_addr; flags interval
     elements = {
-      ::/127, ::ffff:0:0/96, 64:ff9b::/96, 64:ff9b:1::/48, 100::/64,
-      2001:db8::/32, fc00::/7, fe80::/10, ff00::/8
+      ::/96, ::ffff:0:0/96, 64:ff9b::/96, 64:ff9b:1::/48, 100::/64,
+      2001::/32, 2001:db8::/32, 2002::/16, fc00::/7, fe80::/10, fec0::/10, ff00::/8
     }
   }
-  set host4 { type ipv4_addr; $(elements "${extra4[@]}") }
-  set host6 { type ipv6_addr; $(elements "${extra6[@]}") }
+  set host4 { type ipv4_addr; flags interval; auto-merge; $(elements "${extra4[@]}") }
+  set host6 { type ipv6_addr; flags interval; auto-merge; $(elements "${extra6[@]}") }
   set dns4 { type ipv4_addr; $(elements "${dns4[@]}") }
   set dns6 { type ipv6_addr; $(elements "${dns6[@]}") }
 
   chain output {
     type filter hook output priority filter; policy drop;
+    tcp sport 6080 meta skuid != $web_uid counter drop
     oif "lo" accept
     ct state established,related accept
     # IPv6 の近隣探索（これがないと IPv6 自体が使えない）

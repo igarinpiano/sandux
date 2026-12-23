@@ -1,0 +1,19 @@
+#!/bin/bash
+# 渡された作業フォルダのコピー（標準入力の tar）を /work に広げ、差分の起点を作る（agent ユーザー）。
+#   prepare [sha1|sha256]    起点のコミットを標準出力に書く
+# オブジェクトの形式は元のリポジトリに合わせる（違うと、バイナリの差分を取り込めない）
+set -euo pipefail
+format="${1:-sha1}"
+d="$HOME/.sandux-run"
+mkdir -p "$d"
+cd /work
+tar -x
+git init -q --object-format="$format"
+# -f: .gitignore に当たるのにコミットされているファイルも起点に入れる（入れないと、その変更が差分に出ない）
+git add -A -f
+git -c user.name=sandux -c user.email=sandux@localhost -c commit.gpgsign=false \
+  commit -q --allow-empty -m "sandux: base"
+# 差分を作るための控え。作業中に /work/.git がどうなっても、差分を作れるようにする
+rm -rf "$d/base.git"
+cp -a .git "$d/base.git"
+git rev-parse HEAD

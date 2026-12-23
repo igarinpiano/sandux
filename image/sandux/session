@@ -1,14 +1,18 @@
 #!/bin/bash
 # agent ユーザーで動く「デスクトップ」。
-# Xvnc（仮想画面）→ openbox → xterm の中の tmux → noVNC（websockify, 6080番）
+# Xvnc（仮想画面）→ openbox → xterm の中の tmux
+# （これをブラウザに見せる noVNC は、entrypoint が別のユーザーで動かしている）
 # 画面を閉じても tmux の中の作業は続く。
 set -uo pipefail
 
 geometry="${SANDUX_GEOMETRY:-1600x900}"
 log() { echo "sandux: $*" >&2; }
 
+# 名前付きの箱を再開したときは、前回の鍵とソケットが残っていて Xvnc が起動できない
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+
 Xvnc :1 -geometry "$geometry" -depth 24 \
-  -rfbauth "$HOME/.vnc/passwd" -SecurityTypes VncAuth \
+  -rfbauth /etc/sandux/run/vnc-passwd -SecurityTypes VncAuth \
   -localhost yes -rfbport 5901 -AlwaysShared \
   -nolisten tcp >/tmp/xvnc.log 2>&1 &
 
@@ -31,8 +35,6 @@ fi
     sleep 1
   done
 ) &
-
-websockify --web /usr/share/novnc 0.0.0.0:6080 127.0.0.1:5901 >/tmp/novnc.log 2>&1 &
 
 log "desktop is up (mode=${SANDUX_MODE:-?})"
 # どれかが落ちても箱は動かし続ける。tmux が消えたら終わる
