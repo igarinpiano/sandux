@@ -20,8 +20,11 @@ P
 lim() { perl -e 'alarm shift; exec @ARGV' "$@"; }   # 上限（秒）を付けて動かす（macOS に timeout はない）
 echo "macOS $(sw_vers -productVersion)  Safari $(defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString)  Chrome $(defaults read "/Applications/Google Chrome.app/Contents/Info" CFBundleShortVersionString 2>/dev/null)"
 key() { lim 15 osascript -e "tell application \"System Events\" to $1" || echo "NG    キーを送れない: $1"; }
-cmd() { # 指で押すときと同じように、Cmd を押してから文字のキーを押し、離す（8 = C, 9 = V）
-  lim 15 osascript -e 'tell application "System Events"' -e 'key down command' -e 'delay 0.15' -e "key code $1" -e 'delay 0.1' -e 'key up command' -e 'end tell' || echo "NG    キーを送れない: $1"
+cmd() { # 指で押すときと同じ順に、Cmd を押す → 文字を押して離す → Cmd を離す（8 = C, 9 = V）。
+  # System Events の keystroke では、Cmd 単独の「押した」がページに届かず、本物と違ってしまう
+  lim 15 osascript -l JavaScript -e "ObjC.import('CoreGraphics'); const C = 0x100008;
+    const k = (code, down, flags) => { const e = \$.CGEventCreateKeyboardEvent(null, code, down); \$.CGEventSetFlags(e, flags); \$.CGEventPost(0, e); delay(0.08) };
+    k(55, true, C); k($1, true, C); k($1, false, C); k(55, false, 0); 'Cmd + $1'" || echo "NG    キーを送れない: $1"
 }
 click() { # 本物のマウスとしてクリックする。引数: x y
   lim 15 osascript -l JavaScript -e "ObjC.import('CoreGraphics'); const p={x:$1,y:$2};
@@ -56,6 +59,11 @@ for app in Safari "Google Chrome"; do
   shot "$app-copied"; check "$app: Cmd+C で、箱の文字が Mac に入る" "$(pbpaste)" HELLO-FROM-BOX
   printf FROM-MAC | pbcopy; echo "-- Cmd+V" >> "$w/log"; cmd 9; sleep 1.5
   check "$app: Cmd+V で、Mac の文字が箱に入る" "$(sed -n 's/.*box   clipboard //p' "$w/log" | tail -1)" '"FROM-MAC"'
+  # 続けてもう一度（1回目の後始末が、次のじゃまをしないか）
+  printf AGAIN | pbcopy; cmd 9; sleep 1.5
+  check "$app: 続けて Cmd+V しても、箱に入る" "$(sed -n 's/.*box   clipboard //p' "$w/log" | tail -1)" '"AGAIN"'
+  cmd 8; sleep 1.5; check "$app: 続けて Cmd+C しても、Mac に入る" "$(pbpaste)" HELLO-FROM-BOX
+  grep -q 'keydown Meta' "$w/log" && echo "OK    $app: Cmd 単独のキーも、本物と同じように届いている" || { echo "NG    $app: Cmd 単独のキーが届いていない（本物の操作と違う）"; fails=$((fails + 1)); }
   leave; unserve
 done
 echo "== NG: $fails"; [ "$fails" = 0 ]
