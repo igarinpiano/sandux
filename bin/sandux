@@ -486,7 +486,7 @@ cmd_start() {
 }
 
 # 起動を待つ（ファイアウォールが入らなければ箱は止まる）。止まったら失敗。
-# Docker は箱の中が準備できる前からポートを受け付けるので、画面が実際に返るまで待つ
+# Docker は箱の中が準備できる前からポートを受け付けるので、画面が実際に返り、端末が使えるまで待つ
 wait_ready() {
   local box="$1" port="$2"
   for _ in $(seq 120); do
@@ -496,7 +496,7 @@ wait_ready() {
     fi
     if { ! command -v curl >/dev/null 2>&1 ||
          curl -fs --noproxy '*' -o /dev/null --max-time 2 "http://127.0.0.1:$port/vnc.html"; } &&
-       limited 5 ctr_exec "$box" sh -c 'DISPLAY=:1 xset q && tmux has-session -t main' >/dev/null 2>&1; then
+       limited 5 ctr_exec "$box" sh -c 'DISPLAY=:1 xset q && tmux list-clients -t main | grep -q .' >/dev/null 2>&1; then
       return 0
     fi
     sleep 0.5

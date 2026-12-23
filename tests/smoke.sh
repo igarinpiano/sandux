@@ -19,6 +19,8 @@ for mode in dev research; do
   box=$(printf '%s\n' "$out" | awk '/^box:/ {print $2}')
   port=$(printf '%s\n' "$out" | awk -F'[:/]' '/^screen:/ {print $6}')
   echo "$out"
+  # start が戻ったら（ブラウザが開いたら）、左の端末がもう使える
+  [ -n "$(ex tmux list-clients -t main 2>/dev/null)" ] && ok "$mode: 起動したら、すぐ端末が使える" || ng "$mode: 起動したのに、端末がまだ使えない"
 
   code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/vnc.html")
   [ "$code" = 200 ] && ok "$mode: noVNC の画面が開く" || ng "$mode: noVNC が $code を返した"

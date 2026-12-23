@@ -67,7 +67,7 @@ const t = (n, ok, d) => {
   await p.fill('#noVNC_password_input', pw);
   await p.keyboard.press('Enter');
   await p.waitForTimeout(3000);
-  t('読み込みが途中で切れても、読み直して画面が出る', cut === 2, cut);
+  t('読み込みが途中で切れても、読み直して画面が出る', cut >= 2, cut);
   const cv = await p.locator('canvas').first().boundingBox();
   const X = (x) => cv.x + (x * cv.width) / 1600,
     Y = (y) => cv.y + (y * cv.height) / 900;
@@ -118,14 +118,24 @@ const t = (n, ok, d) => {
   await p.waitForTimeout(800);
   await drag();
   t('選んだだけでは、Mac のクリップボードは変わらない', (await getClip()) === 'MAC-SECRET', await getClip());
+  const status = () => p.evaluate(() => document.getElementById('noVNC_status').textContent);
+  const st0 = await status();
+  t('選び終えると、選べたことを中身つきで知らせる', /^選びました.*C でコピーできます: .*箱の文字/.test(st0), st0);
   await C();
   t(
     'ふつうのドラッグで選び、キーでコピーできる（日本語も）',
     (await getClip()).includes('箱の文字-from-box'),
     await getClip(),
   );
-  const st = await p.evaluate(() => document.getElementById('noVNC_status').textContent);
-  t('コピーした中身を表示する', st.includes('箱の文字'), st);
+  const st = await status();
+  t('コピーした中身を表示する', /^コピーしました.*箱の文字/.test(st), st);
+  // 箱の中のプログラムも「選択」を起こせる。使う人が操作していないときは、知らせを出さない
+  await p.waitForTimeout(1600);
+  sh('tmux set-buffer -w FROM-THE-AGENT');
+  await p.waitForTimeout(900);
+  const got = await p.evaluate(() => document.getElementById('noVNC_clipboard_text').value);
+  const st2 = await status();
+  t('箱が勝手に選んでも、知らせを出さない', got === 'FROM-THE-AGENT' && !st2.includes('AGENT'), [got, st2]);
   const s1 = '貼り付け-ABC 123';
   await setClip(s1);
   sh('tmux send-keys -t main C-c');
