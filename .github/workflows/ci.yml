@@ -112,6 +112,22 @@ jobs:
         run: |
           set -o pipefail
           SANDUX_NO_OPEN=1 bin/sandux test-net 2>&1 | tee podman-nettest.log
+      - name: debug proxy (temporary)
+        if: always()
+        run: |
+          set +e
+          getent ahosts api.github.com | sort -u; getent ahosts github.com | sort -u; resolvectl status | head -20
+          SANDUX_NO_OPEN=1 bin/sandux start --name dbg >/dev/null 2>&1
+          podman exec --user root sandux-dbg sh -c 'grep -v "^#" /etc/resolv.conf; cat /etc/gai.conf | tail -2; ip -o addr; ip -6 route; ls -l /var/log/sandux'
+          cat > loop.sh <<'L'
+          for h in api.github.com github.com registry.npmjs.org pypi.org; do ok=0; bad=0
+            for i in $(seq 25); do c=$(curl -sS -o /dev/null -w '%{http_connect}' --max-time 10 -x http://127.0.0.1:3128 https://$h/ 2>/dev/null); [ "$c" = 200 ] && ok=$((ok+1)) || { bad=$((bad+1)); echo "$h req $i: $c"; }; done
+            echo "$h ok=$ok bad=$bad"; done
+          L
+          podman exec -i --user agent sandux-dbg bash < loop.sh
+          podman exec --user root sandux-dbg sh -c 'grep -vE "INFO|Connect" /var/log/sandux/proxy.log | sort | uniq -c | tail -20; nft list chain inet sandux output'
+          podman exec --user root sandux-dbg sh -c 'for i in 1 2 3 4 5 6 7 8; do setpriv --reuid=tinyproxy --clear-groups getent ahosts api.github.com | head -4 | tr "\n" " "; echo "rc=$?"; done'
+          bin/sandux reset dbg
       - name: summary
         if: always()
         run: |
