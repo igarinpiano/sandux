@@ -18,6 +18,7 @@ github.com
 api.github.com
 codeload.github.com
 .githubusercontent.com
+github.githubassets.com
 
 # パッケージの配布元
 registry.npmjs.org
