@@ -1,0 +1,14 @@
+# syntax=docker/dockerfile:1
+#
+# Containerfile（か、ghcr.io から取ってきたイメージ）の上に Claude Code を入れて、使えるイメージに仕上げる。
+# 手元だけで使う。できたイメージは配らない（Claude Code は自由に再配布できるソフトではない）。
+#
+# 入れる版は、元のイメージの /etc/sandux/claude-code.version に書いてあるもの（自動ビルドの試験に通した版）。
+# root で /usr/local に入れるので、AI は書き換えられない
+ARG SANDUX_BASE
+FROM ${SANDUX_BASE}
+RUN npm install -g --no-fund --no-audit \
+      "@anthropic-ai/claude-code@$(cat /etc/sandux/claude-code.version)" \
+ && npm cache clean --force \
+ && v="$(claude --version)" && test -n "$v" && echo "Claude Code: $v" | tee -a /etc/sandux/versions \
+ && test -z "$(find / -xdev \( -perm -4000 -o -perm -2000 \) -type f)"

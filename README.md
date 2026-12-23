@@ -15,7 +15,7 @@ Sandux の名前は、Sandbox と Linux を合わせたものから来ていま�
 | 部品 | 選んだもの |
 | --- | --- |
 | ベース | `debian:trixie-slim`（ダイジェストで固定） |
-| AI | Claude Code（npm、版を固定、自動更新は止める） |
+| AI | Claude Code（npm の `stable`。箱の中での自動更新は止め、イメージの作り直しで新しくする） |
 | ブラウザ | Debian の `chromium`。Playwright CLI（`playwright-cli`）から操作。サンドボックスは有効のまま |
 | 画面 | TigerVNC（仮想画面）＋ openbox ＋ xterm（中で tmux）→ noVNC |
 | 道具 | bash, git, curl, ripgrep, jq, tmux, mise（言語はプロジェクトごとに mise で） |
@@ -25,7 +25,8 @@ Sandux の名前は、Sandbox と Linux を合わせたものから来ていま�
 ## 使い方
 
 ```sh
-bin/sandux build                 # イメージを作る（初回は数分）
+bin/sandux pull                  # 自動ビルドのイメージを取ってくる（初回はログインが要る。下の「イメージ」）
+bin/sandux build                 # 取ってくる代わりに、手元で作る（数分）
 bin/sandux                       # 箱を起動（使い捨て・開発モード）。画面が開く
 bin/sandux --mode research       # 調査モード（Web 自由）で起動
 bin/sandux start --name lab      # 名前付き。止めても残り、次回は続きから
@@ -40,7 +41,7 @@ bin/sandux run "やること"          # 作業を任せる（下の「作業を
 
 - 名前付きの箱のモードは、最初に起動したときのまま変わりません。違う `--mode` を付けて再開しようとすると断ります。
   `tmp-` で始まる名前は使い捨ての箱用なので使えません。
-- sandux を更新したら `bin/sandux build` でイメージを作り直してください。前の版で作った名前付きの箱には
+- sandux を更新したら `bin/sandux pull`（か `build`）でイメージも新しくしてください。前の版で作った名前付きの箱には
   修正が入らないので、必要なものを取り出してから `reset` で作り直します（起動時にも知らせます）。
 - `ANTHROPIC_API_KEY` か `CLAUDE_CODE_OAUTH_TOKEN`（`claude setup-token` で作る）が設定されていれば、
   その値だけを箱に渡します。箱の中の AI から読めるので、**専用のものを短期間・低予算で**使い、
@@ -62,6 +63,30 @@ bin/sandux run "やること"          # 作業を任せる（下の「作業を
 Docker / Podman では、Chromium のサンドボックス（ユーザー名前空間）が既定の seccomp で止められるため、
 [`seccomp/chromium.json`](seccomp/chromium.json) を使います。中身は Docker（moby）の既定のプロファイルに、
 `clone` / `unshare` / `chroot` の許可だけを足したものです。Apple の `container` は箱ごとに軽量VMなので使いません。
+
+## イメージ（pull / build）
+
+GitHub Actions が、`main` が変わったときと毎週月曜にイメージを作り、x86_64 と arm64 の両方で動作確認と遮断の実測に
+通ったものだけを `ghcr.io/igarinpiano/sandux` に置きます（非公開）。落ちたときは、前のイメージがそのまま残ります。
+
+置いてあるイメージに Claude Code は入っていません（自由に再配布できるソフトではないため）。`pull` が、取ってきた
+イメージの上に、手元で npm から入れて仕上げます。入れるのは、自動ビルドの試験に通した版です。
+仕上がったイメージ（`sandux:latest`）には Claude Code が入っているので、ほかの人に配らないでください。
+
+```sh
+# 機械ごとに最初の一度だけ。パスワードには、GitHub で作ったトークン（classic、read:packages だけ）を入れる
+docker login ghcr.io -u igarinpiano                            # Linux（Podman なら podman login）
+container registry login --username igarinpiano ghcr.io        # Mac（キーチェーンに保存される）
+
+bin/sandux pull                      # 最新を取ってくる
+bin/sandux pull 20261223-0a1b2c3     # 前の版に戻す（名前は Actions の publish の結果に出る）
+```
+
+- 自動ビルドのたびに、Chromium などの Debian のパッケージ、Claude Code（`stable`）、Playwright CLI、mise が新しくなります。
+  npm から入れるものは、公開から3日たった版に限ります。入っている版は、箱の中の `/etc/sandux/versions` で分かります
+- 固定しているのは土台の Debian イメージだけです。上げるときは `Containerfile` の `BASE_IMAGE` を書き換えます
+- 手元で新しく作り直すときは `bin/sandux build --pull`（付けないと、前に作ったときの Chromium などが再利用されます）
+- トークンが要らなくなったら、GitHub で取り消し、`docker logout ghcr.io` / `container registry logout ghcr.io` で消します
 
 ## 作業を任せる（run / diff / apply）
 
@@ -128,7 +153,7 @@ SANDUX_BACKEND=podman bin/sandux  # Podman を使うとき（指定しなけれ�
 | --- | --- |
 | Linux x86_64 + Docker | CI（GitHub Actions, Ubuntu 24.04）でビルド・動作確認・遮断の実測 |
 | Linux x86_64 + Podman（root なし） | CI で同じ確認 |
-| Linux arm64 | CI で QEMU を使ってビルドし、Claude Code・Chromium・playwright-cli・mise・nft が動くことを確認。遮断の実測は QEMU ではできない（nftables が使う netlink を QEMU が通さず、箱は起動を拒否する）ので、本物の arm64 で `test-net` を実行して確かめる |
+| Linux arm64 + Docker | CI（本物の arm64、Ubuntu 24.04）で同じ確認 |
 | Mac（Apple container） | M4 MacBook Air（macOS 27.2.1）でビルドと遮断の実測。IPv6 のある回線で、Mac の IPv4 / IPv6 アドレスと家庭内LANに届かないことを確認（2026年12月22日）。画面（noVNC）、Chromium、名前付きの箱の再開、`run` / `apply`、vsock を開けないことも確認（2026年12月23日。IPv6 のない回線）。ビルドには空きが20GBほど要る |
 | Windows | まだ。WSL2 の Ubuntu の中から Docker で `bin/sandux` を動かせば、Linux とほぼ同じになる想定。PowerShell から直接は使えない（起動スクリプトが bash のため） |
 
@@ -200,9 +225,10 @@ Mac の `localhost` だけで待ち受けているサービスは、そもそも
 外へ送られるおそれがあります。盗まれて困るものは中に入れないでください。Claude Code に読ませたコードは、
 作業のために Anthropic の API へ送られます。
 
+- この機械の `/etc/hosts` と、`HTTPS_PROXY` などのプロキシの環境変数は箱に渡さない（Podman は既定で渡すので、止めている）
 - SSH 鍵・Git の認証・Mac の環境変数は渡さない（渡すのは `ANTHROPIC_API_KEY` か `CLAUDE_CODE_OAUTH_TOKEN` だけ）
 - 箱のブラウザでは個人アカウントにログインしない
-- イメージは作った時点で止まる。`bin/sandux build --pull` で定期的に作り直す
+- イメージは作った時点で止まる。`bin/sandux pull`（か `build --pull`）で定期的に新しくし、名前付きの箱も作り直す
 - 調査モードでは、ルーターのインターネット側のアドレスや、クラウドで VM に外から割り当てられた公開 IP（VM 自身には
   見えない）は、ふつうのインターネットの宛先と区別できず、塞げない
 - `sandux shell` は、自分の端末を箱の中の tmux につなぐ。箱が端末に送る文字は止められないので、心配なら画面（noVNC）を使う
@@ -211,7 +237,8 @@ Mac の `localhost` だけで待ち受けているサービスは、そもそも
 ## ファイル
 
 ```
-Containerfile              イメージ
+Containerfile              イメージ（Claude Code 以外）
+Containerfile.claude       その上に Claude Code を入れて仕上げる（手元だけで使う）
 bin/sandux                 起動用スクリプト（のちに Rust 製 CLI に置き換える予定）
 image/sandux/entrypoint    箱の最初のプロセス（ファイアウォール → プロキシ → 権限を捨てる）
 image/sandux/firewall      nftables のルール
@@ -222,6 +249,7 @@ image/sandux/agent-run     sandux run の作業を箱の中で1回動かす
 image/sandux/export        箱の中の変更を差分として書き出す
 image/sandux/make-seccomp  vsock を止める seccomp フィルターを作る（イメージを作るときに使う）
 image/etc/                 許可リストと tinyproxy の設定
+.github/workflows/         PR の確認（ci.yml）と、イメージの自動ビルド（publish.yml）
 tests/smoke.sh             イメージの動作確認（CI）
 tests/diff.sh              diff / apply の確認（箱なしで動く）
 tests/lan.sh               グローバルアドレスを持つ家庭内LANの機器に届かないことの確認（root が要る）
