@@ -129,16 +129,12 @@ jobs:
             done
           fi
 
-  # arm64（Apple silicon の Mac や arm の VPS 向け）。QEMU で動かすので、ビルドとツールの確認まで。
-  # QEMU（ユーザーモード）は nftables が使う netlink を通さないため、箱はファイアウォールを入れられず
-  # 起動を拒否する（遮断できないなら動かない、という意図どおりの動き）。遮断の実測は本物の arm64
-  # （M4 Mac など）で `bin/sandux test-net` を実行して確かめる
+  # arm64（Apple silicon の Mac や arm の VPS 向け）。本物の arm64 で、x86_64 と同じ確認をする
   arm64:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
     env:
       SANDUX_BACKEND: docker
-      SANDUX_IMAGE: sandux:arm64
     steps:
       # このリポジトリは SHA-256 形式なので actions/checkout が使えない。手で取り出す
       - name: checkout
@@ -151,19 +147,17 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
-      - name: set up QEMU
-        # --privileged で動かすので、中身が変わらないようにダイジェストで固定する（2026年12月の latest）
-        run: docker run --privileged --rm tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
-      - name: build (linux/arm64)
-        run: docker buildx build --platform linux/arm64 --load -t sandux:arm64 -f Containerfile .
-      - name: tools
+      - name: build
+        run: uname -m && bin/sandux build
+      - name: smoke test
         run: |
           set -o pipefail
-          docker run --rm --platform linux/arm64 --entrypoint bash sandux:arm64 -c '
-            set -e; uname -m
-            for c in "claude --version" "playwright-cli --version" "mise --version" "chromium --version" "nft --version"; do
-              if out=$($c 2>&1 | head -1); then echo "OK    arm64: $out"; else echo "NG    arm64: $c"; fi
-            done' 2>&1 | tee arm64-tools.log
+          tests/smoke.sh 2>&1 | tee arm64-smoke.log
+      - name: network test (test-net)
+        if: always()
+        run: |
+          set -o pipefail
+          SANDUX_NO_OPEN=1 bin/sandux test-net 2>&1 | tee arm64-nettest.log
       - name: summary
         if: always()
         run: |

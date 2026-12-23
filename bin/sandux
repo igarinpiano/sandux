@@ -14,6 +14,7 @@ while [ -L "$self" ]; do
 done
 SANDUX_ROOT="$(cd "$(dirname "$self")/.." && pwd)"
 IMAGE="${SANDUX_IMAGE:-sandux:latest}"
+REMOTE_IMAGE="${SANDUX_REMOTE_IMAGE:-ghcr.io/igarinpiano/sandux}"   # 自動ビルドの置き場所（sandux pull）
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sandux"
 PREFIX="sandux-"
 
@@ -24,7 +25,8 @@ usage() {
   cat <<'EOF'
 sandux — AIエージェント用の隔離された Linux の箱
 
-  sandux build [--pull]            イメージを作る（--pull でベースも取り直す）
+  sandux pull [TAG]                自動ビルドのイメージを取ってくる（既定は最新。TAG で前の版に戻せる）
+  sandux build [--pull]            イメージを手元で作る（--pull で土台も道具も新しく取り直す）
   sandux [start] [オプション]      箱を起動する（既定は使い捨て・開発モード）
       --name NAME                  名前付きの箱（止めても残り、次回は続きから）
       --mode dev|research          dev=許可リストの行き先だけ / research=Web自由
@@ -310,10 +312,25 @@ cmd_build() {
         base=$(sed -n 's/^ARG BASE_IMAGE=//p' "$SANDUX_ROOT/Containerfile")
         "$CLI" image pull "$base"
       fi
-      "$CLI" build --tag "$IMAGE" --file "$SANDUX_ROOT/Containerfile" "$SANDUX_ROOT" ;;
+      "$CLI" build ${pull:+--no-cache} --tag "$IMAGE" --file "$SANDUX_ROOT/Containerfile" "$SANDUX_ROOT" ;;
     *)
-      "$CLI" build ${pull:+--pull} -t "$IMAGE" -f "$SANDUX_ROOT/Containerfile" "$SANDUX_ROOT" ;;
+      # --no-cache: これがないと、前に入れた古い Chromium や Claude Code がそのまま使われる
+      "$CLI" build ${pull:+--pull --no-cache} -t "$IMAGE" -f "$SANDUX_ROOT/Containerfile" "$SANDUX_ROOT" ;;
   esac
+}
+
+# 自動ビルド（.github/workflows/publish.yml）のイメージを取ってきて、手元で作ったものの代わりに使う
+cmd_pull() {
+  local tag="${1:-latest}" ref
+  case "$tag" in *[!A-Za-z0-9_.-]*) die "bad tag: $tag" ;; esac
+  ref="$REMOTE_IMAGE:$tag"
+  info "pulling $ref"
+  case "$BACKEND" in
+    # Apple container は、指定しないと使わない x86_64 の分まで取ってくることがある
+    apple) "$CLI" image pull --platform linux/arm64 "$ref" && "$CLI" image tag "$ref" "$IMAGE" >/dev/null ;;
+    *)     "$CLI" pull "$ref" && "$CLI" tag "$ref" "$IMAGE" ;;
+  esac || die "could not pull $ref (the first time on this machine, log in to ghcr.io: see README)"
+  info "ready. New boxes use this image; named boxes keep the old one until: sandux reset NAME"
 }
 
 cmd_start() {
@@ -368,6 +385,10 @@ cmd_start() {
   else
     box="${PREFIX}tmp-$(random_pw 6 | tr 'A-Z' 'a-z')"; sdir="$(state "$box")"
   fi
+  case "$BACKEND" in
+    apple) ;;
+    *) "$CLI" image inspect "$IMAGE" >/dev/null 2>&1 || die "no image $IMAGE. Run: sandux pull  (or: sandux build)" ;;
+  esac
   mode="${mode:-dev}" cpus="${cpus:-4}" memory="${memory:-6G}"
   # この機械の CPU 数より多くは指定できない（Docker はエラーになる）
   local ncpu
@@ -969,6 +990,7 @@ case "$cmd" in
   *) shift || true ;;
 esac
 case "$cmd" in
+  pull)     cmd_pull "$@" ;;
   build)    cmd_build "$@" ;;
   start)    cmd_start "$@" ;;
   view)     cmd_view "$@" ;;
