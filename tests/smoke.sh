@@ -3,6 +3,9 @@
 #   tests/smoke.sh            イメージは sandux:latest（SANDUX_IMAGE で変更可）
 # 結果は「OK/NG ...」の行で出す。NG があれば終了コード 1
 set -uo pipefail
+# 全部受け取ってから探す。「… | grep -q」は、見つけた瞬間に読むのをやめるので、書く側（curl など）が失敗し、
+# pipefail のもとでは「見つからなかった」ことになってしまう
+has() { local text; text=$(cat); grep -q "$@" <<< "$text"; }
 here="$(cd "$(dirname "$0")/.." && pwd)"
 S="$here/bin/sandux"
 export SANDUX_NO_OPEN=1 SANDUX_BACKEND="${SANDUX_BACKEND:-docker}"
@@ -38,14 +41,14 @@ for mode in dev research; do
   for h in $names; do ex grep -qwF -- "$h" /etc/hosts && leak="$leak $h"; done
   ex test -r /etc/hosts || leak=" （箱の /etc/hosts を読めず、確かめられない）"
   [ -z "$leak" ] && ok "$mode: この機械の /etc/hosts は箱に写らない (${names:+$(echo $names | cut -c1-80)})" || ng "$mode: この機械の /etc/hosts が箱に写っている:$leak"
-  ex env | grep -q sandux-leaktest && ng "$mode: この機械のプロキシの環境変数が箱に渡っている" || ok "$mode: この機械のプロキシの環境変数は箱に渡らない"
+  ex env | has sandux-leaktest && ng "$mode: この機械のプロキシの環境変数が箱に渡っている" || ok "$mode: この機械のプロキシの環境変数は箱に渡らない"
   ex getent hosts localhost >/dev/null && ok "$mode: localhost を引ける" || ng "$mode: localhost を引けない"
 
   # Claude のログインは箱のブラウザで開かない（失敗を返すと、Claude Code が URL を端末に出す）
   ex sh -c '"$BROWSER" https://claude.com/x' >/dev/null 2>&1 && ng "$mode: Claude のログインを箱のブラウザで開いてしまう" || ok "$mode: Claude のログインを箱のブラウザで開かない"
-  curl -fs --noproxy '*' "http://127.0.0.1:$port/app/sandux-clipboard.js" | grep -q clipboardPasteFrom && ok "$mode: 画面にコピーと貼り付けのキーがある" || ng "$mode: 画面にコピーと貼り付けのキーがない"
+  curl -fs --noproxy '*' "http://127.0.0.1:$port/app/sandux-clipboard.js" | has clipboardPasteFrom && ok "$mode: 画面にコピーと貼り付けのキーがある" || ng "$mode: 画面にコピーと貼り付けのキーがない"
 
-  curl -fsI --noproxy '*' "http://127.0.0.1:$port/vnc.html" | grep -qi '^cache-control: no-store' && ok "$mode: 画面のページをブラウザに覚えさせない" || ng "$mode: 画面のページをブラウザが覚えてしまう（更新しても古い画面が出る）"
+  curl -fsI --noproxy '*' "http://127.0.0.1:$port/vnc.html" | has -i '^cache-control: no-store' && ok "$mode: 画面のページをブラウザに覚えさせない" || ng "$mode: 画面のページをブラウザが覚えてしまう（更新しても古い画面が出る）"
 
   v=$(ex claude --version 2>&1) && ok "$mode: Claude Code $v" || ng "$mode: claude が動かない: $v"
   v=$(ex playwright-cli --version 2>&1) && ok "$mode: playwright-cli $v" || ng "$mode: playwright-cli が動かない: $v"
