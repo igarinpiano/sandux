@@ -115,21 +115,10 @@ jobs:
       - name: debug proxy (temporary)
         if: always()
         run: |
-          set +e
-          export SANDUX_NO_OPEN=1
-          one() {
-            b=dbg$1
-            bin/sandux start --name $b --memory 1G >/dev/null 2>&1 || { echo "$b: no start"; return; }
-            r=$(podman exec --user agent sandux-$b /usr/local/lib/sandux/nettest 2>&1 | grep -E 'api.github.com')
-            echo "$b $(date +%T.%N | cut -c1-12): $r"
-            case "$r" in OK*) ;; *)
-              podman exec --user root sandux-$b sh -c 'grep -v "^INFO" /var/log/sandux/proxy.log; nft list chain inet sandux output | grep counter; cat /etc/resolv.conf'
-              podman exec --user root sandux-$b sh -c 'for i in 1 2 3; do setpriv --reuid=tinyproxy --clear-groups getent ahosts api.github.com | head -3 | tr "\n" " "; echo "rc=$?"; done' ;;
-            esac
-          }
-          for batch in 1 2 3; do for k in 1 2 3 4 5 6; do one $batch$k > d$batch$k.txt 2>&1 & done; wait; done
-          cat d*.txt
-          for b in d*.txt; do n=${b#d}; bin/sandux reset dbg${n%.txt} >/dev/null 2>&1; done
+          for i in 1 2 3 4 5; do
+            SANDUX_NO_OPEN=1 bin/sandux test-net > "t$i.txt" 2>&1 || true
+            grep -E 'api.github.com|proxy: ' "t$i.txt" | sed "s/^/run $i: /"
+          done
       - name: summary
         if: always()
         run: |
