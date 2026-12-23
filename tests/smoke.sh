@@ -14,7 +14,8 @@ ex() { "$CLI" exec --user agent "$box" "$@"; }
 
 for mode in dev research; do
   echo "### $mode モードで起動"
-  out=$("$S" start --mode "$mode" 2>&1) || { echo "$out"; ng "$mode: 起動できない: $(printf '%s' "$out" | tail -1)"; continue; }
+  # ftp_proxy: この機械の環境変数が箱に渡らないことを、あとで確かめるための目印
+  out=$(ftp_proxy=http://sandux-leaktest:pw@127.0.0.1:9 "$S" start --mode "$mode" 2>&1) || { echo "$out"; ng "$mode: 起動できない: $(printf '%s' "$out" | tail -1)"; continue; }
   box=$(printf '%s\n' "$out" | awk '/^box:/ {print $2}')
   port=$(printf '%s\n' "$out" | awk -F'[:/]' '/^screen:/ {print $6}')
   echo "$out"
@@ -29,6 +30,13 @@ for mode in dev research; do
   # root のプロセスが残っていないか
   roots=$("$CLI" exec "$box" ps -eo user=,comm= | awk '$1 == "root" && $2 != "ps"' | wc -l)
   [ "$roots" = 0 ] && ok "$mode: root のプロセスが残っていない" || { ng "$mode: root のプロセスがある"; "$CLI" exec "$box" ps -eo user,pid,args; }
+
+  # この機械の /etc/hosts（社内のサーバーの名前など）が箱に写っていないか
+  names=$(awk '$1 !~ /^(#|127\.|::1$|fe00|ff0)/ && NF > 1 {print $2}' /etc/hosts); leak=""
+  for h in $names; do ex grep -qwF -- "$h" /etc/hosts && leak="$leak $h"; done
+  [ -z "$leak" ] && ok "$mode: この機械の /etc/hosts は箱に写らない (${names:+$(echo $names | cut -c1-80)})" || ng "$mode: この機械の /etc/hosts が箱に写っている:$leak"
+  ex env | grep -q sandux-leaktest && ng "$mode: この機械のプロキシの環境変数が箱に渡っている" || ok "$mode: この機械のプロキシの環境変数は箱に渡らない"
+  ex getent hosts localhost >/dev/null && ok "$mode: localhost を引ける" || ng "$mode: localhost を引けない"
 
   v=$(ex claude --version 2>&1) && ok "$mode: Claude Code $v" || ng "$mode: claude が動かない: $v"
   v=$(ex playwright-cli --version 2>&1) && ok "$mode: playwright-cli $v" || ng "$mode: playwright-cli が動かない: $v"

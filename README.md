@@ -69,6 +69,10 @@ Docker / Podman では、Chromium のサンドボックス（ユーザー名前�
 GitHub Actions が、`main` が変わったときと毎週月曜にイメージを作り、x86_64 と arm64 の両方で動作確認と遮断の実測に
 通ったものだけを `ghcr.io/igarinpiano/sandux` に置きます（非公開）。落ちたときは、前のイメージがそのまま残ります。
 
+置いてあるイメージに Claude Code は入っていません（自由に再配布できるソフトではないため）。`pull` が、取ってきた
+イメージの上に、手元で npm から入れて仕上げます。入れるのは、自動ビルドの試験に通した版です。
+仕上がったイメージ（`sandux:latest`）には Claude Code が入っているので、ほかの人に配らないでください。
+
 ```sh
 # 機械ごとに最初の一度だけ。パスワードには、GitHub で作ったトークン（classic、read:packages だけ）を入れる
 docker login ghcr.io -u igarinpiano                            # Linux（Podman なら podman login）
@@ -78,7 +82,7 @@ bin/sandux pull                      # 最新を取ってくる
 bin/sandux pull 20261223-0a1b2c3     # 前の版に戻す（名前は Actions の publish の結果に出る）
 ```
 
-- 作り直すたびに、Chromium などの Debian のパッケージ、Claude Code（`stable`）、Playwright CLI、mise が新しくなります。
+- 自動ビルドのたびに、Chromium などの Debian のパッケージ、Claude Code（`stable`）、Playwright CLI、mise が新しくなります。
   npm から入れるものは、公開から3日たった版に限ります。入っている版は、箱の中の `/etc/sandux/versions` で分かります
 - 固定しているのは土台の Debian イメージだけです。上げるときは `Containerfile` の `BASE_IMAGE` を書き換えます
 - 手元で新しく作り直すときは `bin/sandux build --pull`（付けないと、前に作ったときの Chromium などが再利用されます）
@@ -221,6 +225,7 @@ Mac の `localhost` だけで待ち受けているサービスは、そもそも
 外へ送られるおそれがあります。盗まれて困るものは中に入れないでください。Claude Code に読ませたコードは、
 作業のために Anthropic の API へ送られます。
 
+- この機械の `/etc/hosts` と、`HTTPS_PROXY` などのプロキシの環境変数は箱に渡さない（Podman は既定で渡すので、止めている）
 - SSH 鍵・Git の認証・Mac の環境変数は渡さない（渡すのは `ANTHROPIC_API_KEY` か `CLAUDE_CODE_OAUTH_TOKEN` だけ）
 - 箱のブラウザでは個人アカウントにログインしない
 - イメージは作った時点で止まる。`bin/sandux pull`（か `build --pull`）で定期的に新しくし、名前付きの箱も作り直す
@@ -232,7 +237,8 @@ Mac の `localhost` だけで待ち受けているサービスは、そもそも
 ## ファイル
 
 ```
-Containerfile              イメージ
+Containerfile              イメージ（Claude Code 以外）
+Containerfile.claude       その上に Claude Code を入れて仕上げる（手元だけで使う）
 bin/sandux                 起動用スクリプト（のちに Rust 製 CLI に置き換える予定）
 image/sandux/entrypoint    箱の最初のプロセス（ファイアウォール → プロキシ → 権限を捨てる）
 image/sandux/firewall      nftables のルール

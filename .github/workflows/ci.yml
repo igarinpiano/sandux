@@ -112,13 +112,6 @@ jobs:
         run: |
           set -o pipefail
           SANDUX_NO_OPEN=1 bin/sandux test-net 2>&1 | tee podman-nettest.log
-      - name: debug proxy (temporary)
-        if: always()
-        run: |
-          for i in 1 2 3 4 5; do
-            SANDUX_NO_OPEN=1 bin/sandux test-net > "t$i.txt" 2>&1 || true
-            grep -E 'api.github.com|proxy: ' "t$i.txt" | sed "s/^/run $i: /"
-          done
       - name: summary
         if: always()
         run: |

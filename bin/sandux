@@ -301,8 +301,13 @@ pick_box() {  # 引数の箱、なければ動いている唯一の箱
 state()  { echo "$STATE_DIR/$1"; }
 
 # ---------------------------------------------------------------- commands
+# イメージは2段で作る。
+#   1. Claude Code 以外の全部（Containerfile）。sandux pull なら、自動ビルドで作って試験したものを ghcr.io から取ってくる
+#   2. その上に Claude Code を npm から入れる（Containerfile.claude）。再配布できないので、いつも手元でする
+BASE_TAG=sandux-base:latest
+
 cmd_build() {
-  local pull=""
+  local pull="" base
   [ "${1:-}" = --pull ] && pull=1
   info "building $IMAGE with $BACKEND"
   case "$BACKEND" in
@@ -312,24 +317,35 @@ cmd_build() {
         base=$(sed -n 's/^ARG BASE_IMAGE=//p' "$SANDUX_ROOT/Containerfile")
         "$CLI" image pull "$base"
       fi
-      "$CLI" build ${pull:+--no-cache} --tag "$IMAGE" --file "$SANDUX_ROOT/Containerfile" "$SANDUX_ROOT" ;;
+      "$CLI" build ${pull:+--no-cache} --tag "$BASE_TAG" --file "$SANDUX_ROOT/Containerfile" "$SANDUX_ROOT" ;;
     *)
-      # --no-cache: これがないと、前に入れた古い Chromium や Claude Code がそのまま使われる
-      "$CLI" build ${pull:+--pull --no-cache} -t "$IMAGE" -f "$SANDUX_ROOT/Containerfile" "$SANDUX_ROOT" ;;
+      # --no-cache: これがないと、前に入れた古い Chromium などがそのまま使われる
+      "$CLI" build ${pull:+--pull --no-cache} -t "$BASE_TAG" -f "$SANDUX_ROOT/Containerfile" "$SANDUX_ROOT" ;;
   esac
+  add_claude "$BASE_TAG"
 }
 
-# 自動ビルド（.github/workflows/publish.yml）のイメージを取ってきて、手元で作ったものの代わりに使う
+add_claude() {  # add_claude 元のイメージ : Claude Code を入れて $IMAGE にする
+  info "adding Claude Code from npm"
+  "$CLI" build --tag "$IMAGE" --build-arg "SANDUX_BASE=$1" --file "$SANDUX_ROOT/Containerfile.claude" "$SANDUX_ROOT"
+}
+
+# 自動ビルド（.github/workflows/publish.yml）のイメージを取ってきて、Claude Code を入れて仕上げる
 cmd_pull() {
-  local tag="${1:-latest}" ref
+  local tag="${1:-latest}" ref builder="" rc=0
   case "$tag" in *[!A-Za-z0-9_.-]*) die "bad tag: $tag" ;; esac
   ref="$REMOTE_IMAGE:$tag"
   info "pulling $ref"
   case "$BACKEND" in
     # Apple container は、指定しないと使わない x86_64 の分まで取ってくることがある
-    apple) "$CLI" image pull --platform linux/arm64 "$ref" && "$CLI" image tag "$ref" "$IMAGE" >/dev/null ;;
-    *)     "$CLI" pull "$ref" && "$CLI" tag "$ref" "$IMAGE" ;;
+    apple) "$CLI" image pull --platform linux/arm64 "$ref" ;;
+    *)     "$CLI" pull "$ref" ;;
   esac || die "could not pull $ref (the first time on this machine, log in to ghcr.io: see README)"
+  # Apple container の build は、ビルド用の VM を動かしたままにする。動いていなかったなら、終わったら止める
+  [ "$BACKEND" != apple ] || builder="$("$CLI" builder status --quiet 2>/dev/null || true)"
+  add_claude "$ref" || rc=1
+  [ "$BACKEND" != apple ] || [ -n "$builder" ] || "$CLI" builder stop >/dev/null 2>&1 || true
+  [ "$rc" = 0 ] || die "could not add Claude Code to $ref; $IMAGE was not changed"
   info "ready. New boxes use this image; named boxes keep the old one until: sandux reset NAME"
 }
 
@@ -436,6 +452,11 @@ cmd_start() {
       args+=(--cap-drop ALL --security-opt no-new-privileges --pids-limit 2048 --hostname sandux
              --security-opt "seccomp=$SANDUX_ROOT/seccomp/chromium.json")
       for c in $CAPS; do args+=(--cap-add "$c"); done
+      # Podman は、この機械の設定を黙って箱に渡すので止める（Docker は渡さない）。
+      #   /etc/hosts: 社内のサーバーの名前とアドレスなどが AI に見えてしまう。許可した行き先がプライベートな
+      #               アドレスに書き換わって、届かなくなることもある
+      #   HTTPS_PROXY などの環境変数: 会社のプロキシの ID とパスワードが入っていることがある
+      [ "$BACKEND" != podman ] || args+=(--no-hosts --http-proxy=false)
       ;;
   esac
 

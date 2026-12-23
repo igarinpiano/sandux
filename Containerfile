@@ -2,15 +2,19 @@
 #
 # sandux: AIエージェントに渡す、隔離されたLinuxの箱
 #
-# 中身: Debian 13 slim + Claude Code + Chromium + Playwright CLI
+# 中身: Debian 13 slim + Chromium + Playwright CLI
 #       + 簡易デスクトップ（TigerVNC + openbox + xterm）を noVNC で見る
+#
+# Claude Code は入れない。自由に再配布できるソフトではないため、配るイメージ（ghcr.io）に含めず、
+# 使う人の手元で Containerfile.claude が npm から入れて仕上げる（bin/sandux の pull と build がする）
 #
 # ベースイメージはダイジェストで固定しています。上げるときは中身を確かめてから
 # BASE_IMAGE を書き換えてください。
 ARG BASE_IMAGE=docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 FROM ${BASE_IMAGE}
+LABEL org.opencontainers.image.source=https://github.com/igarinpiano/sandux
 
-# 固定するのは土台だけ。Claude Code などの道具は、イメージを作り直すたびに新しい版にする
+# 固定するのは土台だけ。ほかの道具は、イメージを作り直すたびに新しい版にする
 # （.github/workflows/publish.yml が週1回作り直し、試験に通ったものだけを配る）。
 # Claude Code は stable（少し遅れて出る、大きな不具合のある版を飛ばしたもの）を使う。
 # 版を決めたいときは、ここを 2.1.353 のように書き換える
@@ -37,20 +41,25 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && ! command -v sudo
 
-# Claude Code / Playwright CLI / mise。root で /usr/local に入れるので、AI は書き換えられない。
+# Playwright CLI / mise。root で /usr/local に入れるので、AI は書き換えられない。
 # 乗っ取られた版や壊れた版は、公開から数日で見つかって消されることが多い。公開から3日たったものに限る
-# （依存しているものも含む）。入った版は /etc/sandux/versions に残す
-RUN npm install -g --no-fund --no-audit --before="$(date -u -d '3 days ago' +%FT%TZ)" \
-      "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+# （依存しているものも含む）。入った版は /etc/sandux/versions に残す。
+# Claude Code は、入れる版の番号だけをここで決めて残す（本体は取ってこない）。試験に通した版と、
+# 使う人が入れる版をそろえるため
+RUN before="$(date -u -d '3 days ago' +%FT%TZ)" \
+ && npm install -g --no-fund --no-audit --before="$before" \
       "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}" \
       "@jdxcode/mise@${MISE_VERSION}" \
- && npm cache clean --force \
- && mkdir -p /etc/sandux \
- && { echo "Claude Code: $(claude --version)" \
-      && echo "Playwright CLI: $(playwright-cli --version)" \
+ && mkdir -p /etc/sandux /tmp/v && cd /tmp/v \
+ && npm install --package-lock-only --no-fund --no-audit --before="$before" \
+      "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+ && jq -er '.packages["node_modules/@anthropic-ai/claude-code"].version' package-lock.json \
+      > /etc/sandux/claude-code.version \
+ && cd / && rm -rf /tmp/v && npm cache clean --force \
+ && { echo "Playwright CLI: $(playwright-cli --version)" \
       && echo "mise: $(mise --version 2>/dev/null)" \
       && echo "Chromium: $(chromium --version)"; } > /etc/sandux/versions \
- && cat /etc/sandux/versions && ! grep -q ': $' /etc/sandux/versions
+ && cat /etc/sandux/versions /etc/sandux/claude-code.version && ! grep -q ': $' /etc/sandux/versions
 
 # AIが使う一般ユーザー（sudo なし）と、noVNC を動かす専用のユーザー（AI から触れないように分ける）
 RUN useradd --create-home --uid 1000 --shell /bin/bash agent \

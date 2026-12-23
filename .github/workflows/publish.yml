@@ -1,6 +1,8 @@
 name: publish
 
 # イメージを作り、試験に通ったものだけを ghcr.io に置く。使う側は bin/sandux pull で取ってくる。
+# 試験は Claude Code を入れた状態（sandux:latest）でし、置くのは入れる前のもの（sandux-base:latest）。
+# Claude Code は自由に再配布できるソフトではないので、置くイメージに入れてはいけない。
 # 試験に落ちたら何も置き換えないので、latest はいつも最後に通ったもの
 on:
   push:
@@ -51,11 +53,8 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
       - name: build
-        # ラベルの source で、置いたイメージがこのリポジトリに結び付く
         run: |
-          docker build --provenance=false -t sandux:latest -f Containerfile \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+          bin/sandux build
           { echo "### ${{ matrix.arch }}"; echo '```'
             docker run --rm --entrypoint cat sandux:latest /etc/sandux/versions; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: smoke test
@@ -66,9 +65,17 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
         run: |
+          docker run --rm --entrypoint sh sandux-base:latest -c \
+            '! command -v claude && test ! -e /usr/local/lib/node_modules/@anthropic-ai'
           printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker tag sandux:latest "$IMAGE:${{ matrix.arch }}"
+          docker tag sandux-base:latest "$IMAGE:${{ matrix.arch }}"
           docker push -q "$IMAGE:${{ matrix.arch }}"
+      # 使う人と同じように取ってきて仕上げられるか。latest を置き換える前に確かめる
+      - name: pull test
+        run: |
+          docker image rm sandux:latest sandux-base:latest "$IMAGE:${{ matrix.arch }}"
+          bin/sandux pull "${{ matrix.arch }}"
+          docker run --rm --entrypoint claude sandux:latest --version
 
   # 両方の試験に通ったら、1つの名前にまとめて latest を置き換える
   release:
