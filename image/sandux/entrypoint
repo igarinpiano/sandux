@@ -24,8 +24,10 @@ case "$mode" in research|dev) ;; *) log "unknown SANDUX_MODE '$mode' (research o
 install -d -m 0755 /etc/sandux/run
 install -d -m 0755 -o tinyproxy -g tinyproxy /var/log/sandux
 echo "$mode" > /etc/sandux/run/mode
-# Podman では --no-hosts で動かすので、/etc/hosts がない。ないと localhost も引けない
-[ -s /etc/hosts ] || printf '127.0.0.1 localhost %s\n::1 localhost\n' "$(hostname)" > /etc/hosts
+# Podman では --no-hosts で動かすので、/etc/hosts がイメージのままになる。ないか空のことも、Podman で作った
+# イメージでは agent が読めない権限のこともある。どれでも、agent が localhost を引けるようにする
+grep -qsw localhost /etc/hosts || printf '127.0.0.1 localhost %s\n::1 localhost\n' "$(hostname)" > /etc/hosts
+chmod 0644 /etc/hosts
 
 # --- 1. ファイアウォール（入れられなければ止まる）
 if ! /usr/local/lib/sandux/firewall apply "$mode"; then

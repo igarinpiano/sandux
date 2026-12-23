@@ -34,6 +34,7 @@ for mode in dev research; do
   # この機械の /etc/hosts（社内のサーバーの名前など）が箱に写っていないか
   names=$(awk '$1 !~ /^(#|127\.|::1$|fe00|ff0)/ && NF > 1 {print $2}' /etc/hosts); leak=""
   for h in $names; do ex grep -qwF -- "$h" /etc/hosts && leak="$leak $h"; done
+  ex test -r /etc/hosts || leak=" （箱の /etc/hosts を読めず、確かめられない）"
   [ -z "$leak" ] && ok "$mode: この機械の /etc/hosts は箱に写らない (${names:+$(echo $names | cut -c1-80)})" || ng "$mode: この機械の /etc/hosts が箱に写っている:$leak"
   ex env | grep -q sandux-leaktest && ng "$mode: この機械のプロキシの環境変数が箱に渡っている" || ok "$mode: この機械のプロキシの環境変数は箱に渡らない"
   ex getent hosts localhost >/dev/null && ok "$mode: localhost を引ける" || ng "$mode: localhost を引けない"
