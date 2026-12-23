@@ -6,7 +6,13 @@
 # 使い方は `sandux help`。
 set -euo pipefail
 
-SANDUX_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# ~/bin などに置いたシンボリックリンクから呼ばれても、本体の場所を見つける
+self="${BASH_SOURCE[0]}"
+while [ -L "$self" ]; do
+  link="$(readlink "$self")"
+  case "$link" in /*) self="$link" ;; *) self="$(dirname "$self")/$link" ;; esac
+done
+SANDUX_ROOT="$(cd "$(dirname "$self")/.." && pwd)"
 IMAGE="${SANDUX_IMAGE:-sandux:latest}"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sandux"
 PREFIX="sandux-"
@@ -73,11 +79,22 @@ esac
 # 起動に使う権限。entrypoint がファイアウォールを入れたあと、すべて捨てる
 CAPS="NET_ADMIN SETUID SETGID SETPCAP CHOWN DAC_OVERRIDE FOWNER"
 
-ctr_exists()  { "$CLI" inspect "$1" >/dev/null 2>&1; }
+ctr_exists() {
+  case "$BACKEND" in
+    apple) grep -qx -- "$1" <<<"$("$CLI" list --all --quiet 2>/dev/null)" ;;
+    *)     "$CLI" container inspect "$1" >/dev/null 2>&1 ;;
+  esac
+}
 ctr_running() {
   case "$BACKEND" in
-    apple) "$CLI" list --quiet 2>/dev/null | grep -qx "$1" ;;
+    apple) grep -qx -- "$1" <<<"$("$CLI" list --quiet 2>/dev/null)" ;;
     *)     [ "$("$CLI" inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ] ;;
+  esac
+}
+backend_up() {  # 「箱がない」と「Docker などが止まっていて分からない」を区別する
+  case "$BACKEND" in
+    apple) "$CLI" list --quiet >/dev/null 2>&1 ;;
+    *)     "$CLI" ps -q >/dev/null 2>&1 ;;
   esac
 }
 ctr_list() {  # 名前の一覧（止まっているものも）
@@ -112,38 +129,142 @@ ctr_exec() {
 }
 
 # ---------------------------------------------------------------- helpers
+# 箱から来た文字を端末に出す前に通す。制御文字（端末を操るエスケープなど）と、表示の順を入れ替える
+# Unicode の文字を除く（ファイル名やログは AI が自由に決められる）
+clean() {
+  LC_ALL=C tr -d '\000-\010\013-\037\177' |
+    LC_ALL=C sed -e $'s/\xc2[\x80-\x9f]//g' -e $'s/\xe2\x80[\x8b-\x8f\xa8-\xae]/?/g' -e $'s/\xe2\x81[\xa0-\xaf]/?/g'
+}
+
+# limited 秒 コマンド... : 時間が来たら止める（macOS には timeout がない）。
+# 箱の中のプロセスは、いくらでも返事を遅らせられる
+limited() {
+  local secs="$1" pid dog rc=0; shift
+  set -m                          # それぞれを別のプロセスグループにして、子ごと止められるように
+  "$@" </dev/null & pid=$!
+  ( sleep "$secs"; kill -0 $$ && kill -KILL -- "-$pid" ) </dev/null >/dev/null 2>&1 & dog=$!
+  set +m
+  wait "$pid" 2>/dev/null || rc=$?
+  kill -KILL -- "-$dog" "-$pid" 2>/dev/null || true
+  wait "$dog" "$pid" 2>/dev/null || true
+  return "$rc"
+}
+
+# fetch 秒 最大バイト数 出力先 箱 コマンド... : 箱の中のコマンドの出力を、時間と大きさに上限を付けて
+# ファイルに受け取る。最後まで受け取れなければ失敗（上限までの内容は残る）
+fetch() {
+  local secs="$1" max="$2" out="$3"; shift 3
+  limited "$secs" fetch_pipe "$max" "$out" "$@" && [ "$(wc -c < "$out")" -le "$max" ]
+}
+fetch_pipe() {
+  local max="$1" out="$2"; shift 2
+  ctr_exec "$@" 2>/dev/null | head -c "$((max + 1))" > "$out"
+}
+
+valid_name() { case "$1" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac; }
+
 port_in_use() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
-free_port() {
-  local p
+
+# 空いているポートを選んで、箱の状態に書く。止まっている名前付きの箱のポートは避ける（再開できなく
+# なるため）。同時に起動しても重ならないように、選ぶ間だけ鍵をかける
+take_port() {
+  local sdir="$1" lock="$STATE_DIR/port.lock" p
+  for _ in $(seq 50); do mkdir "$lock" 2>/dev/null && break; sleep 0.1; done
   for p in $(seq 6080 6180); do
-    port_in_use "$p" || { echo "$p"; return; }
+    grep -qxs "$p" "$STATE_DIR"/*/port && continue
+    port_in_use "$p" && continue
+    echo "$p" > "$sdir/port"; break
   done
-  die "no free port between 6080 and 6180"
+  rmdir "$lock" 2>/dev/null || true
+  [ -s "$sdir/port" ] || die "no free port between 6080 and 6180 (sandux list)"
+}
+
+# 箱と、その状態（パスワードなど）を消す。消えたことを確かめる
+remove_box() {
+  ctr_remove "$1"
+  for _ in $(seq 20); do
+    if ! ctr_exists "$1"; then
+      backend_up || break
+      rm -rf "$(state "$1")"; return 0
+    fi
+    sleep 0.5
+  done
+  info "could not remove $1. It may still be running, and may hold your API key"
+  return 1
+}
+
+# 自分で終わった使い捨ての箱の状態を片付ける（いま起動しかけている箱のものは残す）
+prune_state() {
+  local d
+  for d in "$STATE_DIR/${PREFIX}tmp-"*; do
+    [ -d "$d" ] && [ "$(cat "$d/backend" 2>/dev/null)" = "$BACKEND" ] || continue
+    [ -n "$(find "$d" -prune -mmin +10)" ] || continue
+    ctr_exists "$(basename "$d")" || rm -rf "$d"
+  done
 }
 random_pw() {  # パイプの途中で閉じると pipefail で落ちるので、先に読み切ってから切る
   local s; s=$(head -c 512 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9')
   printf '%s' "${s:0:${1:-8}}"
 }
 
-# Mac / ホスト自身のアドレス（箱から届かないように塞ぐ。ループバックとリンクローカルは常に塞いでいる）
-host_addrs() {
+# Mac / ホスト自身のアドレスと、そのネットワークの範囲（「アドレス/長さ」の形）。箱から届かないように
+# 塞ぐ（ループバックとリンクローカルは常に塞いでいる）。範囲ごと塞ぐのは、家庭内LANの機器が IPv6 では
+# グローバルアドレスを持つため。広すぎる範囲（IPv4 で /16、IPv6 で /48 より広い）はアドレスだけにする
+host_nets() {
   {
     if command -v ifconfig >/dev/null 2>&1; then
-      ifconfig 2>/dev/null | awk '$1 == "inet" || $1 == "inet6" {print $2}'
+      ifconfig 2>/dev/null | awk '
+        function bits(mask,  i, c, n) {   # 0xffffff00 → 24（macOS の書き方）
+          if (mask !~ /^0x/) return 32
+          for (i = 3; i <= length(mask); i++) {
+            c = substr(mask, i, 1); n += c == "f" ? 4 : c == "e" ? 3 : c == "c" ? 2 : c == "8" ? 1 : 0
+          }
+          return n + 0
+        }
+        $1 == "inet"  { len = 32;  for (i = 3; i < NF; i++) if ($i == "netmask") len = bits($(i + 1)); print $2 "/" len }
+        $1 == "inet6" { len = 128; for (i = 3; i < NF; i++) if ($i == "prefixlen") len = $(i + 1); print $2 "/" len }'
     fi
     if command -v ip >/dev/null 2>&1; then
-      ip -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1
+      ip -o addr show 2>/dev/null | awk '{print $4}'
     elif hostname -I >/dev/null 2>&1; then
       hostname -I | tr ' ' '\n'
     fi
-  } | sed 's/%.*//' | grep -v -e '^127\.' -e '^::1$' -e '^fe80:' -e '^$' | sort -u | tr '\n' ' '
+  } | sed 's/%[^/]*//' | awk -F/ '
+      $1 == "" || $1 ~ /^127\./ || $1 == "::1" || $1 ~ /^fe80:/ { next }
+      { v6 = index($1, ":"); len = $2 == "" ? 999 : $2 + 0
+        if (len < (v6 ? 48 : 16) || len > (v6 ? 128 : 32)) len = v6 ? 128 : 32
+        print $1 "/" len }' | sort -u | tr '\n' ' '
+}
+host_addrs() { host_nets | tr ' ' '\n' | sed 's,/.*,,' | sort -u | tr '\n' ' '; }
+
+# 動いている箱の「塞ぐアドレス」を、いまのネットワークに合わせる。Mac が別のネットワークに移ると、
+# 箱を作ったときのアドレスのままでは、Mac や家庭内LANの新しい IPv6 アドレスに届いてしまう
+sync_host_nets() {
+  local box="$1" sdir now; sdir="$(state "$box")"
+  now="$(host_nets)"
+  if [ ! -f "$sdir/host-nets" ]; then
+    info "warning: $box was made by an older sandux and lacks later security fixes. Save your work, then: sandux reset ${box#"$PREFIX"}"
+    return
+  fi
+  [ "$now" != "$(cat "$sdir/host-nets")" ] || return 0
+  # 再開した直後は、箱の中のファイアウォールがまだ入っていないことがある
+  for _ in $(seq 20); do
+    if "$CLI" exec --user root "$box" /usr/local/lib/sandux/firewall hosts "$now" 2>/dev/null; then
+      printf '%s' "$now" > "$sdir/host-nets"; return
+    fi
+    sleep 0.5
+  done
+  "$CLI" stop "$box" >/dev/null 2>&1 || true
+  die "this machine's network has changed and $box could not be updated to block it; stopped $box"
 }
 
 pick_box() {  # 引数の箱、なければ動いている唯一の箱
   local want="${1:-}" running n
   if [ -n "$want" ]; then
-    case "$want" in "$PREFIX"*) echo "$want" ;; *) echo "$PREFIX$want" ;; esac
-    return
+    valid_name "$want" || die "bad box name: $want"
+    case "$want" in "$PREFIX"*) ;; *) want="$PREFIX$want" ;; esac
+    ctr_exists "$want" || die "no such box: $want (sandux list)"
+    echo "$want"; return
   fi
   running="$(ctr_running_list)"
   n=$(printf '%s' "$running" | grep -c . || true)
@@ -172,52 +293,74 @@ cmd_build() {
 }
 
 cmd_start() {
-  local name="" mode=dev allow="" cpus=4 memory=6G
+  local name="" mode="" allow="" cpus="" memory="" internal=""
   while [ $# -gt 0 ]; do
+    case "$1" in
+      --name|--mode|--allow|--cpus|--memory) [ $# -ge 2 ] || die "$1 needs a value" ;;
+    esac
     case "$1" in
       --name)   name="$2"; shift 2 ;;
       --mode)   mode="$2"; shift 2 ;;
       --allow)  allow="$2"; shift 2 ;;
       --cpus)   cpus="$2"; shift 2 ;;
       --memory) memory="$2"; shift 2 ;;
+      --internal) internal=1; shift ;;     # test-net が使う
       *) die "unknown option for start: $1" ;;
     esac
   done
-  case "$mode" in dev|research) ;; *) die "--mode must be dev or research" ;; esac
+  case "$mode" in ''|dev|research) ;; *) die "--mode must be dev or research" ;; esac
+
+  local box sdir disposable=1
+  if [ -n "$name" ]; then
+    name="${name#"$PREFIX"}"
+    valid_name "$name" || die "name may use letters, digits, - and _ only"
+    # tmp- で始まる箱は stop で消える。名前付きの箱（止めても残る）と取り違えないように断る
+    case "$name" in
+      tmp-*|nettest-*) [ -n "$internal" ] || die "names starting with tmp- or nettest- are reserved" ;;
+    esac
+    box="$PREFIX$name"; disposable=""; sdir="$(state "$box")"
+    if ctr_exists "$box"; then
+      # 名前付きの箱は続きから。モードと許可リストは最初に起動したときのままなので、違うモードを
+      # 頼まれたら断る（dev のつもりで research の箱に非公開のコードを入れてしまわないように）
+      local cur; cur="$(cat "$sdir/mode" 2>/dev/null || echo '?')"
+      [ -z "$mode" ] || [ "$mode" = "$cur" ] ||
+        die "$box was made in $cur mode, not $mode. Use another --name, or: sandux reset $name"
+      [ -z "$allow$cpus$memory" ] ||
+        info "note: --allow / --cpus / --memory do not change an existing box (sandux reset $name to remake it)"
+      if ctr_running "$box"; then
+        info "$box is already running"
+        sync_host_nets "$box"
+      else
+        info "resuming $box (mode $cur)"
+        "$CLI" start "$box" >/dev/null ||
+          die "could not start $box (is another program using port $(cat "$sdir/port" 2>/dev/null)?)"
+        sync_host_nets "$box"
+        wait_ready "$box" "$(cat "$sdir/port" 2>/dev/null)" || die "$box stopped during startup (see the log above)"
+      fi
+      cmd_view "$box"; return
+    fi
+  else
+    box="${PREFIX}tmp-$(random_pw 6 | tr 'A-Z' 'a-z')"; sdir="$(state "$box")"
+  fi
+  mode="${mode:-dev}" cpus="${cpus:-4}" memory="${memory:-6G}"
   # この機械の CPU 数より多くは指定できない（Docker はエラーになる）
   local ncpu
   ncpu=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo "$cpus")
   [ "$cpus" -gt "$ncpu" ] 2>/dev/null && cpus="$ncpu"
 
-  local box disposable=1
-  if [ -n "$name" ]; then
-    case "$name" in *[!A-Za-z0-9_-]*) die "name may use letters, digits, - and _ only" ;; esac
-    box="$PREFIX$name"; disposable=""
-    if ctr_exists "$box"; then
-      ctr_running "$box" && { info "$box is already running"; cmd_view "$box"; return; }
-      # 名前付きの箱は続きから（モード・許可リストは最初に起動したときのまま）
-      info "resuming $box (mode $(cat "$(state "$box")/mode" 2>/dev/null || echo ?))"
-      "$CLI" start "$box" >/dev/null
-      sleep 2; cmd_view "$box"; return
-    fi
-  else
-    box="${PREFIX}tmp-$(random_pw 4 | tr 'A-Z' 'a-z')"
-  fi
-
-  local sdir port pw
-  sdir="$(state "$box")"
-  mkdir -p "$sdir"; chmod 700 "$STATE_DIR" "$sdir"
-  port=$(free_port)
+  local port pw nets
+  rm -rf "$sdir"; mkdir -p "$sdir"; chmod 700 "$STATE_DIR" "$sdir"
+  echo "$BACKEND" > "$sdir/backend"
   pw=$(random_pw 8)            # VNC のパスワードは8文字まで
   ( umask 077; printf '%s\n' "$pw" > "$sdir/vnc-password"
     printf 'SANDUX_VNC_PASSWORD=%s\n' "$pw" > "$sdir/env" )
-  echo "$port" > "$sdir/port"
   echo "$mode" > "$sdir/mode"
+  nets="$(host_nets)"
+  printf '%s' "$nets" > "$sdir/host-nets"
 
   local args=(--name "$box" --cpus "$cpus" --memory "$memory"
-              --publish "127.0.0.1:$port:6080"
               --env "SANDUX_MODE=$mode"
-              --env "SANDUX_HOST_ADDRS=$(host_addrs)")
+              --env "SANDUX_HOST_ADDRS=$nets")
   [ -n "$allow" ] && args+=(--env "SANDUX_ALLOW=$allow")
   if [ "$mode" = dev ]; then
     # 箱の中のどのプロセスにも（後から exec したものにも）プロキシを使わせる
@@ -235,9 +378,9 @@ cmd_start() {
   case "$BACKEND" in
     apple)
       # Apple container は1つの箱が1台の軽量VM。ケーパビリティ指定に対応しているかは版による
-      if "$CLI" run --help 2>&1 | grep -q -- '--cap-add'; then
-        for c in $CAPS; do args+=(--cap-add "$c"); done
-      fi
+      case "$("$CLI" run --help 2>&1 || true)" in
+        *--cap-add*) for c in $CAPS; do args+=(--cap-add "$c"); done ;;
+      esac
       ;;
     *)
       # seccomp: Docker の既定のプロファイルに、Chromium のサンドボックスに要る
@@ -249,24 +392,43 @@ cmd_start() {
   esac
 
   info "starting $box ($BACKEND, mode=$mode${disposable:+, disposable})"
-  "$CLI" run --detach --env-file "$sdir/env" "${args[@]}" "$IMAGE" >/dev/null
+  LAST_BOX="$box"
+  local started="" try
+  for try in 1 2 3 4 5; do
+    take_port "$sdir"; port="$(cat "$sdir/port")"
+    "$CLI" run --detach --env-file "$sdir/env" --publish "127.0.0.1:$port:6080" "${args[@]}" "$IMAGE" \
+      >/dev/null 2>"$sdir/run.err" && { started=1; break; }
+    # 選んだ直後に、ほかのプログラム（別のユーザーの sandux など）に同じポートを取られた
+    [ "$try" -lt 5 ] && grep -qiE 'already (allocated|in use)' "$sdir/run.err" || break
+    ctr_remove "$box"; rm -f "$sdir/port"
+  done
+  [ -n "$started" ] || cat "$sdir/run.err" >&2
+  if [ -z "$started" ] || ! wait_ready "$box" "$port"; then
+    # 起動しかけた箱と状態を残さない（残すと、次に同じ名前で起動したとき「再開」になってしまう）
+    remove_box "$box" || true
+    die "$box did not start (see the messages above)"
+  fi
+  prune_state
+  cmd_view "$box"
+}
 
-  # 起動を待つ（ファイアウォールが入らなければ箱は止まる）
-  # Docker は箱の中が準備できる前からポートを受け付けるので、画面が実際に返るまで待つ
+# 起動を待つ（ファイアウォールが入らなければ箱は止まる）。止まったら失敗。
+# Docker は箱の中が準備できる前からポートを受け付けるので、画面が実際に返るまで待つ
+wait_ready() {
+  local box="$1" port="$2"
   for _ in $(seq 120); do
-    if command -v curl >/dev/null 2>&1; then
-      curl -fs -o /dev/null --max-time 2 "http://127.0.0.1:$port/vnc.html" && break
-    else
-      port_in_use "$port" && { sleep 3; break; }
-    fi
     if ! ctr_running "$box"; then
-      "$CLI" logs "$box" 2>&1 | tail -20 >&2 || true
-      die "$box stopped during startup (see the log above)"
+      "$CLI" logs "$box" 2>&1 | tail -20 | clean >&2 || true
+      return 1
+    fi
+    if { ! command -v curl >/dev/null 2>&1 ||
+         curl -fs --noproxy '*' -o /dev/null --max-time 2 "http://127.0.0.1:$port/vnc.html"; } &&
+       limited 5 ctr_exec "$box" sh -c 'DISPLAY=:1 xset q && tmux has-session -t main' >/dev/null 2>&1; then
+      return 0
     fi
     sleep 0.5
   done
-  LAST_BOX="$box"
-  cmd_view "$box"
+  info "warning: the screen of $box is not answering yet"
 }
 
 cmd_view() {
@@ -292,26 +454,27 @@ cmd_shell() {
 
 cmd_logs() {
   local box; box="$(pick_box "${1:-}")"
-  "$CLI" logs "$box"
+  "$CLI" logs "$box" 2>&1 | clean
 }
 
 cmd_stop() {
   local box; box="$(pick_box "${1:-}")"
   case "$box" in
-    "${PREFIX}tmp-"*) ctr_remove "$box"; rm -rf "$(state "$box")"; info "removed $box" ;;
+    "${PREFIX}tmp-"*) remove_box "$box" || exit 1; info "removed $box" ;;
     *) "$CLI" stop "$box" >/dev/null; info "stopped $box (sandux start --name ${box#"$PREFIX"} to resume)" ;;
   esac
 }
 
 cmd_reset() {
-  [ -n "${1:-}" ] || die "usage: sandux reset NAME"
-  local box; box="$(pick_box "$1")"
-  ctr_remove "$box"; rm -rf "$(state "$box")"
+  valid_name "${1:-}" || die "usage: sandux reset NAME"
+  local box="$PREFIX${1#"$PREFIX"}"
+  ctr_exists "$box" || [ -d "$(state "$box")" ] || die "no such box: $box (sandux list)"
+  remove_box "$box" || exit 1
   info "removed $box and its state"
 }
 
 cmd_list() {
-  local box running
+  local box running s
   running=" $(ctr_running_list | tr '\n' ' ') "
   for box in $(ctr_list); do
     case "$running" in *" $box "*) s=running ;; *) s=stopped ;; esac
@@ -333,16 +496,34 @@ cmd_test_net() {
     esac
   done
 
-  local lport=18080
+  local lport=18080 box m
   while port_in_use "$lport"; do lport=$((lport + 1)); done
-  info "listening on 0.0.0.0:$lport on this machine for the test"
+  info "listening on port $lport on this machine for the test"
+  # つながったらすぐ切るだけの待ち受け（IPv4 と IPv6）。LAN からも見えるので、ファイルなどは何も返さない
   if command -v python3 >/dev/null 2>&1; then
-    python3 -m http.server "$lport" --bind 0.0.0.0 >/dev/null 2>&1 & LISTENER_PID=$!
+    python3 -I -c '
+import socket, sys
+port = int(sys.argv[1])
+try:
+    s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+    s.bind(("::", port))
+except OSError:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.bind(("0.0.0.0", port))
+s.listen(16)
+while True:
+    s.accept()[0].close()
+' "$lport" >/dev/null 2>&1 & LISTENER_PID=$!
   else
-    ( while :; do nc -l "$lport" </dev/null >/dev/null 2>&1 || break; done ) & LISTENER_PID=$!
+    ( trap 'kill $! 2>/dev/null; exit' TERM
+      while :; do nc -l "$lport" </dev/null >/dev/null 2>&1 & wait $! || break; done ) & LISTENER_PID=$!
   fi
-  trap 'kill "$LISTENER_PID" 2>/dev/null || true' EXIT
+  trap 'kill "$LISTENER_PID" 2>/dev/null || true
+        for m in research dev; do ctr_exists "${PREFIX}nettest-$m" && remove_box "${PREFIX}nettest-$m"; done || true' EXIT
+  trap 'exit 130' INT TERM HUP
   sleep 1
+  kill -0 "$LISTENER_PID" 2>/dev/null || die "could not listen on port $lport for the test"
 
   local targets=("gateway:$lport") a
   for a in $(host_addrs); do
@@ -360,14 +541,13 @@ cmd_test_net() {
   "$CLI" run "${ctl_args[@]}" "$IMAGE" --mode none "${opens[@]}" --open 1.1.1.1:443 \
     --open "[2606:4700:4700::1111]:443" || rc=1
 
-  local m box
   for m in research dev; do
     echo; echo "### $([ $m = research ] && echo 2 || echo 3)/3 $m モードの箱"
     box="${PREFIX}nettest-$m"
-    ctr_remove "$box"; rm -rf "$(state "$box")"
-    SANDUX_NO_OPEN=1 cmd_start --name "nettest-$m" --mode "$m" >/dev/null
+    remove_box "$box"
+    SANDUX_NO_OPEN=1 cmd_start --internal --name "nettest-$m" --mode "$m" >/dev/null
     ctr_exec "$box" /usr/local/lib/sandux/nettest "${hosts[@]}" || rc=1
-    ctr_remove "$box"; rm -rf "$(state "$box")"
+    remove_box "$box" || rc=1
   done
 
   echo
@@ -381,11 +561,47 @@ cmd_test_net() {
 #   2. 箱の中で git の起点を作り、Claude Code（または --command）を tmux の run ウィンドウで動かす
 #   3. 終わるか時間の上限に届いたら、起点との差分（新しいファイル・削除・権限・リンクを含む）を受け取る
 #   4. 箱を消す。取り込みは sandux diff で中身を見てから sandux apply で
+#
+# 箱から受け取るもの（差分・ログ・終了コード）は、どれも AI が好きに書き換えられる。大きさと時間に
+# 上限を付け、端末にそのまま出さない
 RUNS_DIR="$STATE_DIR/runs"
+MAX_PATCH=$((256 * 1024 * 1024))
+MAX_LOG=$((32 * 1024 * 1024))
+
+# コミットの中身を tar にする。普通の git archive は .gitattributes の export-ignore（配布物から外す
+# ファイル。tests/ など）を抜き、export-subst を書き換えるので、箱の中身が元と違ってしまう。
+# 元のリポジトリは変えずに、設定だけを差し替えた「写し」（中身はリンク）を通して作る
+make_base_tar() {  # make_base_tar TOP COMMIT 出力先
+  local common ov e rc=0
+  common="$(cd "$1" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"
+  ov="$(mktemp -d "${TMPDIR:-/tmp}/sandux.XXXXXX")"
+  for e in "$common"/*; do
+    case "${e##*/}" in HEAD|info) ;; *) ln -s "$e" "$ov/" ;; esac
+  done
+  echo "$2" > "$ov/HEAD"
+  mkdir "$ov/info"
+  { cat "$common/info/attributes" 2>/dev/null || true
+    printf '\n* -export-ignore -export-subst\n'; } > "$ov/info/attributes"
+  ( cd "$1" && GIT_DIR="$ov" GIT_WORK_TREE="$1" git archive --format=tar "$2" ) > "$3" || rc=$?
+  rm -rf "$ov"
+  return "$rc"
+}
+
+# run の途中で止まっても、キーを持った箱を残さない
+RUN_KEEP=""
+cleanup_run() {
+  [ -n "${LAST_BOX:-}" ] && ctr_exists "$LAST_BOX" || return 0
+  if [ -n "$RUN_KEEP" ]; then info "keeping $LAST_BOX (sandux stop $LAST_BOX when done)"; return 0; fi
+  info "removing $LAST_BOX"
+  remove_box "$LAST_BOX" || true
+}
 
 cmd_run() {
-  local mode=dev allow="" timeout=60 budget=5 pmode=auto command="" repo="." keep="" task=""
+  local mode=dev allow="" timeout=60 budget=5 pmode=auto command="" repo="." task=""
   while [ $# -gt 0 ]; do
+    case "$1" in
+      --mode|--allow|--timeout|--budget|--permission-mode|--command|--repo) [ $# -ge 2 ] || die "$1 needs a value" ;;
+    esac
     case "$1" in
       --mode)    mode="$2"; shift 2 ;;
       --allow)   allow="$2"; shift 2 ;;
@@ -394,7 +610,7 @@ cmd_run() {
       --permission-mode) pmode="$2"; shift 2 ;;
       --command) command="$2"; shift 2 ;;
       --repo)    repo="$2"; shift 2 ;;
-      --keep)    keep=1; shift ;;
+      --keep)    RUN_KEEP=1; shift ;;
       --) shift; task="$*"; break ;;
       -*) die "unknown option for run: $1" ;;
       *)  task="$*"; break ;;
@@ -402,26 +618,37 @@ cmd_run() {
   done
   [ -n "$task$command" ] || die 'usage: sandux run "やること"  (or --command CMD)'
   case "$timeout" in ''|*[!0-9]*) die "--timeout is minutes (a whole number)" ;; esac
+  timeout=$((10#$timeout))
+  [ "$timeout" -ge 1 ] || die "--timeout must be 1 or more"
+  [[ $budget =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "--budget is US dollars (a number; 0 for no limit)"
   if [ -z "$command" ] && [ -z "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
     die "set ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN (claude setup-token) for Claude Code in the box"
   fi
 
-  local top base id rdir
+  local top base format id rdir n=1
   top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || die "$repo is not inside a git repository"
-  base=$(git -C "$top" rev-parse HEAD) || die "the repository has no commits"
+  base=$(git -C "$top" rev-parse --verify -q HEAD) || die "the repository has no commits"
+  case ${#base} in 64) format=sha256 ;; *) format=sha1 ;; esac
   if [ -n "$(git -C "$top" status --porcelain)" ]; then
     info "note: uncommitted changes are NOT copied into the box (only the last commit is)"
   fi
-  id="$(date +%Y%m%d-%H%M%S)"
-  rdir="$RUNS_DIR/$id"
-  mkdir -p "$rdir"; chmod 700 "$STATE_DIR" "$RUNS_DIR"
+  mkdir -p "$RUNS_DIR"; chmod 700 "$STATE_DIR" "$RUNS_DIR"
+  id="$(date +%Y%m%d-%H%M%S)"; rdir="$RUNS_DIR/$id"
+  until mkdir "$rdir" 2>/dev/null; do   # 同じ秒に始めた run と混ざらないように
+    n=$((n + 1)); [ "$n" -lt 100 ] || die "could not create $rdir"
+    rdir="$RUNS_DIR/$id-$n"
+  done
+  id="$(basename "$rdir")"
   echo "$top" > "$rdir/repo"
   echo "$base" > "$rdir/base"
   echo "$mode" > "$rdir/mode"
+  echo starting > "$rdir/status"
   printf '%s\n' "${task:-$command}" > "$rdir/task"
-  git -C "$top" archive --format=tar HEAD > "$rdir/base.tar"
+  make_base_tar "$top" "$base" "$rdir/base.tar" || die "could not copy the last commit of $top"
 
-  # 箱を起動（使い捨て）
+  # 箱を起動（使い捨て）。ここから先は、どこで止まっても箱を消す
+  trap cleanup_run EXIT
+  trap 'exit 130' INT TERM HUP
   local sargs=(--mode "$mode")
   [ -n "$allow" ] && sargs+=(--allow "$allow")
   cmd_start "${sargs[@]}"
@@ -429,56 +656,91 @@ cmd_run() {
   echo "$box" > "$rdir/box"
 
   # コピーを渡し、git の起点を作る
-  ctr_exec_in "$box" tar -x -C /work < "$rdir/base.tar"
   local bc
-  bc=$(ctr_exec "$box" sh -c 'cd /work && git init -q && git add -A &&
-    git -c user.name=sandux -c user.email=sandux@localhost -c commit.gpgsign=false \
-      commit -q --allow-empty -m "sandux: base" && git rev-parse HEAD') || die "could not prepare /work in the box"
+  bc=$(ctr_exec_in "$box" /usr/local/lib/sandux/prepare "$format" < "$rdir/base.tar") ||
+    die "could not prepare /work in the box (if the image is old: sandux build)"
+  rm -f "$rdir/base.tar"
 
   # 依頼を置いて、画面の tmux に run ウィンドウを開いて動かす
-  ctr_exec "$box" mkdir -p /home/agent/.sandux-run
   if [ -n "$command" ]; then
     printf '%s\n' "$command" | ctr_exec_in "$box" sh -c 'cat > /home/agent/.sandux-run/command'
   else
     printf '%s\n' "$task" | ctr_exec_in "$box" sh -c 'cat > /home/agent/.sandux-run/task'
   fi
   local b=""
-  [ "$budget" != 0 ] && b="$budget"
+  [[ $budget =~ ^[0.]+$ ]] || b="$budget"
   printf 'SANDUX_PERMISSION_MODE=%q\nSANDUX_BUDGET_USD=%q\n' "$pmode" "$b" |
     ctr_exec_in "$box" sh -c 'cat > /home/agent/.sandux-run/env'
   ctr_exec "$box" tmux new-window -t main -n run /usr/local/lib/sandux/agent-run
 
-  info "run $id is working in $box (limit ${timeout} min). Watch it with: sandux view $box"
-  local waited=0 status="done"
+  info "run $id is working in $box (limit ${timeout} min, Ctrl-C to stop it and take what is there)."
+  info "Watch it with: sandux view $box"
+  echo running > "$rdir/status"
+  local waited=0 last=$SECONDS step status="done"
+  STOP=""
+  trap 'STOP=1' INT TERM
+  trap 'STOP=1; exec >/dev/null 2>&1' HUP       # 端末が閉じられた（SSH が切れたなど）。出力先はもうない
   while :; do
-    if ctr_exec "$box" test -f /home/agent/.sandux-run/exit 2>/dev/null; then break; fi
+    if limited 30 ctr_exec "$box" test -f /home/agent/.sandux-run/exit 2>/dev/null; then break; fi
+    [ -z "$STOP" ] || { status=interrupted; break; }
     if ! ctr_running "$box"; then status="box-stopped"; break; fi
     if [ "$waited" -ge $((timeout * 60)) ]; then status=timeout; break; fi
-    sleep 5; waited=$((waited + 5))
+    sleep 5 || true
+    # 実際にかかった時間を数える。大きく飛んだときは機械が眠っていたとみなし、その分は数えない
+    step=$((SECONDS - last)); last=$SECONDS
+    [ "$step" -le 60 ] || step=60
+    waited=$((waited + step))
   done
-  [ "$status" = timeout ] && info "time limit reached (${timeout} min); stopping the work and taking what is there"
+  trap 'exit 130' INT TERM HUP
+  case "$status" in
+    timeout) info "time limit reached (${timeout} min); stopping the work and taking what is there" ;;
+    interrupted) info "interrupted; stopping the work and taking what is there (Ctrl-C again to discard it)" ;;
+  esac
+  case "$status" in
+    timeout|interrupted)
+      limited 10 ctr_exec "$box" tmux kill-window -t main:run >/dev/null 2>&1 || true
+      sleep 1 ;;
+  esac
   echo "$status" > "$rdir/status"
 
   # 差分とログを受け取る（箱が止まっていたら受け取れない）
+  local h=/home/agent/.sandux-run rc="" got=1
   if [ "$status" != box-stopped ]; then
-    ctr_exec "$box" cat /home/agent/.sandux-run/exit > "$rdir/exit" 2>/dev/null || true
-    ctr_exec "$box" cat /home/agent/.sandux-run/log > "$rdir/log.txt" 2>/dev/null || true
-    ctr_exec "$box" cat /home/agent/.sandux-run/stream.jsonl > "$rdir/stream.jsonl" 2>/dev/null || true
-    ctr_exec "$box" /usr/local/lib/sandux/export "$bc" > "$rdir/changes.patch" || info "could not export the changes"
+    fetch 10 16 "$rdir/exit" "$box" cat $h/exit || true
+    rc="$(tr -dc '0-9' < "$rdir/exit" | cut -c1-3)"
+    fetch 60 "$MAX_LOG" "$rdir/log.raw" "$box" tail -c "$MAX_LOG" $h/log || true
+    clean < "$rdir/log.raw" > "$rdir/log.txt"; rm -f "$rdir/log.raw"
+    fetch 60 "$MAX_LOG" "$rdir/stream.jsonl" "$box" tail -c "$MAX_LOG" $h/stream.jsonl || true
+    [ -s "$rdir/stream.jsonl" ] || rm -f "$rdir/stream.jsonl"
+    # 差分は、最後まで受け取れたときだけ使う（途中で切れた差分は、一部だけ取り込めてしまう）
+    if fetch 300 "$MAX_PATCH" "$rdir/changes.part" "$box" /usr/local/lib/sandux/export "$bc"; then
+      mv "$rdir/changes.part" "$rdir/changes.patch"
+      # 差分に入れられなかったもの（読めないファイル、箱の中で作られた空の git リポジトリなど）
+      fetch 10 8192 "$rdir/missing.raw" "$box" head -c 8000 $h/export.err || true
+      clean < "$rdir/missing.raw" > "$rdir/missing.txt"; rm -f "$rdir/missing.raw"
+      [ -s "$rdir/missing.txt" ] || rm -f "$rdir/missing.txt"
+    else
+      got=""; rm -f "$rdir/changes.part"
+      echo "$status, no-changes-received" > "$rdir/status"
+      info "could not take the changes from the box (broken, slower than 5 min, or over $((MAX_PATCH / 1024 / 1024)) MB)"
+      if [ -z "$RUN_KEEP" ] && fetch 300 "$MAX_PATCH" "$rdir/work.tar" "$box" \
+           tar -c -C /work --exclude=./.git --exclude=node_modules .; then
+        info "saved a plain copy of /work instead: $rdir/work.tar (made by the AI; look before you use it)"
+      else rm -f "$rdir/work.tar"; fi
+    fi
   else
-    info "the box stopped before the work finished; nothing to take"
+    got=""; info "the box stopped before the work finished; nothing to take"
   fi
-  rm -f "$rdir/base.tar"
 
-  if [ -n "$keep" ]; then
+  if [ -n "$RUN_KEEP" ]; then
     info "keeping $box (sandux stop $box when done)"
   else
-    ctr_remove "$box"; rm -rf "$(state "$box")"
+    remove_box "$box" || true
   fi
+  trap - EXIT INT TERM HUP
   echo
-  local rc
-  rc=$(cat "$rdir/exit" 2>/dev/null || true)
   echo "run: $id  ($status, exit ${rc:-?})"
+  [ -n "$got" ] || return 1
   cmd_diff "$id"
 }
 
@@ -489,67 +751,147 @@ pick_run() {
     r=$(ls -1 "$RUNS_DIR" | tail -1)
     [ -n "$r" ] || die "no runs yet"
   fi
+  case "$r" in *[!0-9-]*) die "no such run: $r" ;; esac
   [ -d "$RUNS_DIR/$r" ] || die "no such run: $r"
   echo "$RUNS_DIR/$r"
 }
 
 cmd_runs() {
-  local d
+  local d t
   [ -d "$RUNS_DIR" ] || { echo "no runs yet"; return; }
   for d in "$RUNS_DIR"/*/; do
     [ -d "$d" ] || continue
-    printf '%-17s %-12s %s\n' "$(basename "$d")" "$(cat "$d/status" 2>/dev/null || echo ?)" \
-      "$(head -1 "$d/task" 2>/dev/null | cut -c1-60)"
+    t="$(head -1 "$d/task" 2>/dev/null || true)"
+    printf '%-17s %-12s %s\n' "$(basename "$d")" "$(cat "$d/status" 2>/dev/null || echo ?)" "${t:0:60}"
   done
 }
 
-# 差分を、取り込む前に見るための一覧と注意点。
-# 解析には手元の git apply を使う（取り込むときと同じ読み方なので、ここに出ないものは取り込まれない）
+# 差分を当てたら何が起きるかを、手元の git に調べさせる。元のコミットの写し（一時的なインデックス）に
+# 実際に当てて比べるので、パッチの書き方ではごまかせない。リポジトリも作業フォルダも変えない。
+#   inspect_patch TOP COMMIT PATCH DIR
+#     → DIR/raw（変更の種類と権限）、DIR/num（行数）、DIR/links/N（N 番目のファイルがリンクなら、その指す先）
+inspect_patch() (
+  top="$1" base="$2" patch="$3" dir="$4"
+  cd "$top" || exit 1
+  GIT_ALTERNATE_OBJECT_DIRECTORIES="$(cd "$(git rev-parse --git-path objects)" && pwd -P)" || exit 1
+  export GIT_ALTERNATE_OBJECT_DIRECTORIES
+  export GIT_OBJECT_DIRECTORY="$dir/objects" GIT_INDEX_FILE="$dir/index"
+  mkdir -p "$dir/objects" "$dir/links"
+  g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+  g read-tree "$base" &&
+    g apply --cached --whitespace=nowarn "$patch" &&
+    g diff-index --cached --no-renames --no-abbrev --raw -z "$base" > "$dir/raw" &&
+    g diff-index --cached --no-renames --no-ext-diff --no-textconv --numstat -z "$base" > "$dir/num" || exit 1
+  n=0
+  while IFS= read -r -d '' meta && IFS= read -r -d '' _; do
+    n=$((n + 1))
+    read -r _ new _ sha _ <<<"$meta"
+    [ "$new" != 120000 ] || g cat-file blob "$sha" | head -c 500 | tr '\n' '?' > "$dir/links/$n" || exit 1
+  done < "$dir/raw"
+)
+
+# 気をつけるファイルの種類。大文字と小文字は区別しない（Mac のファイルシステムは区別しないので、
+# Makefile の代わりに MAKEFILE でも動く）
+file_warning() {  # file_warning PATH → warn に入れる（なければ空）
+  local path="$1" f="${1##*/}"
+  warn=""
+  shopt -s nocasematch
+  case "/$path" in
+    */.git/*) warn="Git の中身を変えようとしている" ;;
+    /.github/*|/.gitlab-ci.yml|/.circleci/*|/.gitea/*|/.forgejo/*|/.woodpecker/*|/azure-pipelines*.yml|/Jenkinsfile)
+      warn="GitHub Actions など、サーバーの上で動くもの" ;;
+    */.claude/*|*/.cursor/*|*/.codex/*|*/.gemini/*)
+      warn="手元の AI エージェントが読む設定や指示" ;;
+    */.vscode/*|*/.idea/*|*/.zed/*|*/.devcontainer/*|*/.husky/*|*/.mise/*|*/mise/config*.toml|*/.config/mise*)
+      warn="フォルダを開いたときや道具が自動で読む設定" ;;
+    */.cargo/*|*/gradle/wrapper/*|*/.yarn/*|*/.mvn/*|*/node_modules/*)
+      warn="ビルドやインストールのときに動くもの" ;;
+  esac
+  [ -n "$warn" ] || case "$f" in
+    .gitattributes|.gitmodules|.gitignore|.gitconfig) warn="Git の設定ファイル" ;;
+    CLAUDE.md|CLAUDE.local.md|AGENTS.md|AGENTS.override.md|GEMINI.md|.mcp.json|.cursorrules|.windsurfrules|copilot-instructions.md)
+      warn="手元の AI エージェントが読む設定や指示" ;;
+    .envrc|.env|.env.*|mise.toml|mise.*.toml|.mise.toml|.mise.*.toml|.tool-versions|.pre-commit-config.yaml|lefthook.y*ml|.lefthook.y*ml|*.code-workspace|.vimrc|.exrc|.nvim.lua|.lldbinit|.gdbinit|.bashrc|.zshrc|.profile|.nvmrc)
+      warn="フォルダを開いたときや道具が自動で読む設定" ;;
+    package.json|package-lock.json|npm-shrinkwrap.json|yarn.lock|pnpm-lock.yaml|pnpm-workspace.yaml|bun.lock*|bunfig.toml|.npmrc|.yarnrc*|.pnp.*|.pnpmfile.*|deno.json*|\
+    Makefile|GNUmakefile|*.mk|CMakeLists.txt|*.cmake|meson.build|configure|justfile|.justfile|Taskfile.y*ml|Rakefile|Gemfile*|*.gemspec|\
+    build.rs|Cargo.toml|Cargo.lock|rust-toolchain*|go.mod|go.sum|setup.py|setup.cfg|pyproject.toml|requirements*.txt|Pipfile*|poetry.lock|uv.lock|uv.toml|tox.ini|noxfile.py|conftest.py|*.pth|\
+    *.gradle|*.gradle.kts|gradlew*|gradle.properties|mvnw*|pom.xml|composer.json|composer.lock|Podfile*|*.podspec|Package.swift|project.pbxproj|*.xcscheme|\
+    Containerfile*|Dockerfile*|*.dockerfile|docker-compose*.y*ml|compose*.y*ml|flake.nix|flake.lock|shell.nix|default.nix|WORKSPACE*|MODULE.bazel|BUILD|BUILD.bazel|*.bzl|.bazelrc|\
+    *.config.js|*.config.cjs|*.config.mjs|*.config.ts|*.config.cts|*.config.mts|.eslintrc*|.babelrc*|.prettierrc*|gulpfile.*|Gruntfile.*)
+      warn="ビルド・インストール・テストのときに動くもの" ;;
+    *.sh|*.command|*.zsh|*.bash|*.fish|*.ps1|*.bat|*.cmd|*.applescript|*.scpt) warn="シェルスクリプト" ;;
+  esac
+  shopt -u nocasematch
+}
+
+# inspect_patch の結果から、一覧（標準出力）と注意点（DIR/warn）を作る
+show_changes() {  # show_changes DIR
+  local dir="$1" n=0 meta path old new st add del note warn
+  : > "$dir/warn"
+  while IFS= read -r -d '' meta <&3 && IFS= read -r -d '' path <&3 && IFS=$'\t' read -r -d '' add del _ <&4; do
+    n=$((n + 1))
+    read -r old new _ _ st <<<"$meta"; old="${old#:}"
+    path="${path//$'\n'/?}"
+    note=""
+    w() { printf '  ⚠ %s: %s\n' "$1" "${2:-$path}" >> "$dir/warn"; }
+    case "$st" in
+      A) note="新規" ;;
+      D) note="削除" ;;
+      *) [ "$old" = "$new" ] || note="種類や権限の変更 $old → $new" ;;
+    esac
+    case "$new" in
+      120000) note="${note:+$note・}リンク"
+              w "シンボリックリンク（指す先を確かめる）" "$path -> $(cat "$dir/links/$n")" ;;
+      160000) note="${note:+$note・}サブモジュール"
+              w "サブモジュール、または箱の中で作られた別の git リポジトリ（中身は差分に入っていない）" ;;
+      100755) if [ "$st" != A ] && [ "$old" = 100755 ]; then w "実行ファイルの中身が変わった"
+              else note="${note:+$note・}実行可"; w "実行ファイル（実行権限）が増えた・変わった"; fi ;;
+    esac
+    [ "$add" != - ] || [ "$new" = 000000 ] || w "バイナリファイル（中身を確かめられない）"
+    if [ "$new" != 000000 ]; then
+      file_warning "$path"
+      [ -z "$warn" ] || w "$warn"
+    fi
+    if [ "$add" = - ]; then printf '  bin         %s%s\n' "$path" "${note:+  [$note]}"
+    else printf '  +%-4s -%-4s %s%s\n' "$add" "$del" "$path" "${note:+  [$note]}"; fi
+  done 3< "$dir/raw" 4< "$dir/num"
+}
+
+# 差分を、取り込む前に見るための一覧と注意点。調べられなければ失敗を返す（cmd_apply は取り込まない）
 cmd_diff() {
-  local rdir p
+  local rdir p t top base tmp ok=1
   rdir=$(pick_run "${1:-}")
   p="$rdir/changes.patch"
-  echo "== $(basename "$rdir")  依頼: $(head -1 "$rdir/task" | cut -c1-70)"
+  t="$(head -1 "$rdir/task" 2>/dev/null || true)"
+  echo "== $(basename "$rdir")  依頼: ${t:0:70}"
+  if [ ! -f "$p" ]; then
+    echo "差分を受け取れていません（状態: $(cat "$rdir/status" 2>/dev/null || echo ?)）"; return 1
+  fi
+  if [ -s "$rdir/missing.txt" ]; then
+    echo "-- ⚠ 差分に入らなかったものがある（箱の中の git のメッセージ）"
+    head -20 "$rdir/missing.txt" | sed 's/^/  /'
+  fi
   if [ ! -s "$p" ]; then echo "変更はありません"; return 0; fi
 
-  local numstat summary
-  numstat=$(git apply --numstat "$p") || die "the patch could not be read"
-  summary=$(git apply --summary "$p")
+  top=$(cat "$rdir/repo"); base=$(cat "$rdir/base")
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/sandux.XXXXXX")"
   echo "-- 変わったファイル（追加 / 削除 行数）"
-  printf '%s\n' "$numstat" | awk -F'\t' '{ if ($1 == "-") printf "  bin   %s\n", $3; else printf "  +%-4s -%-4s %s\n", $1, $2, $3 }'
-  [ -n "$summary" ] && printf '%s\n' "$summary" | sed 's/^/  /'
-
-  local warns="" path
-  w() { warns="${warns}  ⚠ $*"$'\n'; }
-  if printf '%s\n' "$summary" | grep -q ' 120000 '; then
-    w "シンボリックリンクがある（指す先を確かめる）"
-    warns="${warns}$(awk '/^diff --git /{p=$4; sub(/^b\//,"",p); l=0}
-      /^(new file mode|new mode) 120000/{l=1}
-      l && /^\+[^+]/{print "      " p " -> " substr($0,2); l=0}' "$p")"$'\n'
+  if inspect_patch "$top" "$base" "$p" "$tmp" 2> "$tmp/err"; then
+    show_changes "$tmp" | clean
+    if [ -s "$tmp/warn" ]; then
+      echo "-- 取り込む前に確かめること"
+      clean < "$tmp/warn"
+    fi
+  else
+    ok=""
+    git -C "$top" apply --numstat "$p" 2>/dev/null | clean | sed 's/^/  /' || true
+    clean < "$tmp/err" | tail -5 | sed 's/^/  /'
+    echo "  ⚠ この差分を元のコミット（$top の ${base:0:12}）に当てられず、中身を調べられませんでした。取り込めません"
   fi
-  printf '%s\n' "$summary" | grep -q ' 160000 ' && w "サブモジュールの変更がある"
-  printf '%s\n' "$summary" | grep -q '100755' && w "実行ファイル（実行権限）が増えた・変わった"
-  printf '%s\n' "$numstat" | grep -q '^-	-	' && w "バイナリファイルがある（中身を確かめられない）"
-  while IFS=$'\t' read -r _ _ path; do
-    case "$path" in
-      /*|../*|*/../*|..) w "作業フォルダの外を指すパス: $path" ;;
-      .git/*|*/.git/*) w "Git の中身を変えようとしている: $path" ;;
-      .github/*) w "GitHub Actions など、GitHub 上で動くもの: $path" ;;
-      .gitattributes|*/.gitattributes|.gitmodules|.gitignore) w "Git の設定ファイル: $path" ;;
-      .envrc|*/.envrc|.vscode/*|.idea/*|mise.toml|.mise.toml|*/mise.toml|.tool-versions|.pre-commit-config.yaml)
-        w "フォルダを開いたときや道具が自動で読む設定: $path" ;;
-      package.json|*/package.json|Makefile|*/Makefile|justfile|build.rs|*/build.rs|setup.py|pyproject.toml|*/pyproject.toml|Cargo.toml|*/Cargo.toml|Containerfile|Dockerfile)
-        w "ビルドやインストールのときに動くもの: $path" ;;
-      *.sh|*.command|*.zsh|*.bash) w "シェルスクリプト: $path" ;;
-    esac
-  done <<EOF2
-$numstat
-EOF2
-  if [ -n "$warns" ]; then
-    echo "-- 取り込む前に確かめること"
-    printf '%s' "$warns"
-  fi
+  rm -rf "$tmp"
   echo "-- 差分の全文: $p"
+  [ -n "$ok" ] || return 1
   echo "   取り込むには: sandux apply $(basename "$rdir")（npm install やビルドは自動では実行しません）"
 }
 
@@ -559,14 +901,14 @@ cmd_apply() {
   p="$rdir/changes.patch"
   [ -s "$p" ] || die "no changes in $(basename "$rdir")"
   top=$(cat "$rdir/repo"); base=$(cat "$rdir/base")
-  cmd_diff "$(basename "$rdir")"
+  cmd_diff "$(basename "$rdir")" || die "the changes could not be checked; nothing was changed"
   echo
   if [ "$(git -C "$top" rev-parse HEAD)" != "$base" ]; then
     info "note: $top has moved on since this run started (the patch may not apply cleanly)"
   fi
-  git -C "$top" apply --check "$p" || die "the patch does not apply to $top; nothing was changed"
+  git -C "$top" apply --check "$p" 2>&1 | clean >&2 || die "the patch does not apply to $top; nothing was changed"
   printf '%s に取り込みますか？ [y/N] ' "$top"
-  local a; read -r a
+  local a; read -r a || a=""
   case "$a" in y|Y|yes) ;; *) echo "取り込みませんでした"; return 0 ;; esac
   git -C "$top" apply "$p"
   echo "取り込みました（まだコミットしていません。git diff で確かめてください）"
