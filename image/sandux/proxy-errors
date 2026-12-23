@@ -7,6 +7,9 @@ as_proxy() { setpriv --reuid=tinyproxy --clear-groups -- "$@"; }   # 開発モ�
 for host in $(sed -n 's/.*Could not establish a connection to \([A-Za-z0-9.-]*\):.*/\1/p' "$log" 2>/dev/null | sort -u | tail -3); do
   for addr in $(as_proxy getent ahosts "$host" | awk '{print $1}' | sort -u); do
     if err=$(as_proxy timeout 5 bash -c "exec 3<>/dev/tcp/$addr/443" 2>&1); then err="つながる"; else err="${err##*: }"; fi
+    # この機械の DNS が、自分自身やプライベートなアドレスを答えることがある（CI の機械の中継、広告よけの DNS など）。
+    # 箱の中で 127.x は箱自身を指すので、つながらない
+    case "$addr" in 127.*|0.0.0.0|::1|::) err="$err（この機械の DNS が、箱自身を指すアドレスを答えている）" ;; esac
     echo "$host → $addr: $err"
   done
   # 断ったのがこの箱のファイアウォールなら、その行の数が増えている
