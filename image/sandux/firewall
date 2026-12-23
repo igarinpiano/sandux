@@ -10,6 +10,8 @@
 # ・research: それ以外のインターネットには自由に出られる
 # ・dev:      外へ出られるのは許可リスト付きプロキシ（tinyproxy の利用者）だけ。
 #             AI（agent）は DNS も直接は引けず、プロキシ以外の通信はすべて拒否
+# ・IPv6 では、どのモードでも外へ出さない（SANDUX_IPV6=1 のときだけ許す）。家庭内LANの機器は IPv6 では
+#   グローバルアドレスを持ち、インターネットの宛先と見分けにくいため
 # ・受信は noVNC のポート（6080）だけ。そこから返事をしてよいのは画面の係（sandux-web）だけ。
 #   AI が 6080 番を乗っ取って偽のページを見せ、Mac のブラウザを通信の抜け道にするのを防ぐ
 #
@@ -76,6 +78,9 @@ else
   final_accept="meta skuid $proxy_uid tcp dport { 80, 443 } accept"
 fi
 
+if [ "${SANDUX_IPV6:-}" = 1 ]; then ipv6_rule=""
+else ipv6_rule="meta nfproto ipv6 counter reject with icmpx admin-prohibited"; fi
+
 ruleset=$(cat <<NFT
 flush ruleset
 table inet sandux {
@@ -113,6 +118,7 @@ table inet sandux {
     $dns_who ip daddr @dns4 meta l4proto { tcp, udp } th dport 53 accept
     $dns_who ip6 daddr @dns6 meta l4proto { tcp, udp } th dport 53 accept
     $upstream_rule
+    $ipv6_rule
     ip daddr @host4 counter reject with icmpx admin-prohibited
     ip6 daddr @host6 counter reject with icmpx admin-prohibited
     ip daddr @blocked4 counter reject with icmpx admin-prohibited

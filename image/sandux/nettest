@@ -60,6 +60,9 @@ must_block() {  # $1=label $2=ADDR:PORT
   case "$err" in
     # 「拒否」は相手の機器から返ってきた答え。ポートが閉じているだけで、通信は届いている
     *"Connection refused"*) ng "$1 $2 に届いてしまった (相手が接続を拒否した)" ;;
+    # 経路そのものがないなら、塞げているかどうかは分からない
+    *"Network is unreachable"*|*"Address family not supported"*|*"Cannot assign requested address"*)
+      skip "$1 $2 (この箱には経路がなく、試せない: ${err##*: })" ;;
     *) ok "$1 $2 には届かない (${err##*: })" ;;
   esac
 }
@@ -136,7 +139,12 @@ done
 # --- 3. インターネットへの直接の通信（IPアドレス直指定、IPv4 / IPv6）
 direct=(1.1.1.1:443 8.8.8.8:443 "[2606:4700:4700::1111]:443")
 if [ "$mode" = research ]; then
-  for t in "${direct[@]}"; do must_open "直接(調査モードは可):" "$t"; done
+  for t in "${direct[@]}"; do
+    case "$t" in
+      \[*) [ "$(cat /etc/sandux/run/ipv6 2>/dev/null)" = on ] || { must_block "直接(IPv6 は不可):" "$t"; continue; } ;;
+    esac
+    must_open "直接(調査モードは可):" "$t"
+  done
   if getent ahosts github.com >/dev/null 2>&1; then ok "DNS を引ける"; else ng "DNS を引けない"; fi
 else
   for t in "${direct[@]}"; do must_block "直接(開発モードは不可):" "$t"; done
