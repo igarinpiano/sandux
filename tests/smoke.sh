@@ -3,6 +3,9 @@
 #   tests/smoke.sh            イメージは sandux:latest（SANDUX_IMAGE で変更可）
 # 結果は「OK/NG ...」の行で出す。NG があれば終了コード 1
 set -uo pipefail
+# 全部受け取ってから探す。「… | grep -q」は、見つけた瞬間に読むのをやめるので、書く側（curl など）が失敗し、
+# pipefail のもとでは「見つからなかった」ことになってしまう
+has() { local text; text=$(cat); grep -q "$@" <<< "$text"; }
 here="$(cd "$(dirname "$0")/.." && pwd)"
 S="$here/bin/sandux"
 export SANDUX_NO_OPEN=1 SANDUX_BACKEND="${SANDUX_BACKEND:-docker}"
@@ -19,6 +22,8 @@ for mode in dev research; do
   box=$(printf '%s\n' "$out" | awk '/^box:/ {print $2}')
   port=$(printf '%s\n' "$out" | awk -F'[:/]' '/^screen:/ {print $6}')
   echo "$out"
+  # start が戻ったら（ブラウザが開いたら）、左の端末がもう使える
+  [ -n "$(ex tmux list-clients -t main 2>/dev/null)" ] && ok "$mode: 起動したら、すぐ端末が使える" || ng "$mode: 起動したのに、端末がまだ使えない"
 
   code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/vnc.html")
   [ "$code" = 200 ] && ok "$mode: noVNC の画面が開く" || ng "$mode: noVNC が $code を返した"
@@ -36,12 +41,14 @@ for mode in dev research; do
   for h in $names; do ex grep -qwF -- "$h" /etc/hosts && leak="$leak $h"; done
   ex test -r /etc/hosts || leak=" （箱の /etc/hosts を読めず、確かめられない）"
   [ -z "$leak" ] && ok "$mode: この機械の /etc/hosts は箱に写らない (${names:+$(echo $names | cut -c1-80)})" || ng "$mode: この機械の /etc/hosts が箱に写っている:$leak"
-  ex env | grep -q sandux-leaktest && ng "$mode: この機械のプロキシの環境変数が箱に渡っている" || ok "$mode: この機械のプロキシの環境変数は箱に渡らない"
+  ex env | has sandux-leaktest && ng "$mode: この機械のプロキシの環境変数が箱に渡っている" || ok "$mode: この機械のプロキシの環境変数は箱に渡らない"
   ex getent hosts localhost >/dev/null && ok "$mode: localhost を引ける" || ng "$mode: localhost を引けない"
 
   # Claude のログインは箱のブラウザで開かない（失敗を返すと、Claude Code が URL を端末に出す）
   ex sh -c '"$BROWSER" https://claude.com/x' >/dev/null 2>&1 && ng "$mode: Claude のログインを箱のブラウザで開いてしまう" || ok "$mode: Claude のログインを箱のブラウザで開かない"
-  curl -fs --noproxy '*' "http://127.0.0.1:$port/app/sandux-clipboard.js" | grep -q clipboardPasteFrom && ok "$mode: 画面にコピーと貼り付けのキーがある" || ng "$mode: 画面にコピーと貼り付けのキーがない"
+  curl -fs --noproxy '*' "http://127.0.0.1:$port/app/sandux-clipboard.js" | has clipboardPasteFrom && ok "$mode: 画面にコピーと貼り付けのキーがある" || ng "$mode: 画面にコピーと貼り付けのキーがない"
+
+  curl -fsI --noproxy '*' "http://127.0.0.1:$port/vnc.html" | has -i '^cache-control: no-store' && ok "$mode: 画面のページをブラウザに覚えさせない" || ng "$mode: 画面のページをブラウザが覚えてしまう（更新しても古い画面が出る）"
 
   v=$(ex claude --version 2>&1) && ok "$mode: Claude Code $v" || ng "$mode: claude が動かない: $v"
   v=$(ex playwright-cli --version 2>&1) && ok "$mode: playwright-cli $v" || ng "$mode: playwright-cli が動かない: $v"
@@ -86,8 +93,8 @@ for c in Xvnc openbox xterm; do
   printf '%s\n' "$ps" | grep -q "^agent .*$c" && ok "再開後も $c が動いている" || ng "再開後に $c が動いていない"
 done
 # 画面のページは Mac のブラウザが開くので、AI が差し替えられてはいけない
-printf '%s\n' "$ps" | grep -q '^sandux-web .*websockify' && ok "noVNC は agent とは別のユーザーで動く" || ng "noVNC が別のユーザーで動いていない"
-ex sh -c 'pkill -9 -f [w]ebsockify; mkdir -p /tmp/w; echo EVIL > /tmp/w/vnc.html
+printf '%s\n' "$ps" | grep -q '^sandux-web .*sandux/novnc' && ok "noVNC は agent とは別のユーザーで動く" || ng "noVNC が別のユーザーで動いていない"
+ex sh -c 'pkill -9 -f [s]andux/novnc; mkdir -p /tmp/w; echo EVIL > /tmp/w/vnc.html
   (cd /tmp/w && exec setsid python3 -m http.server 6080 >/dev/null 2>&1) & sleep 1' >/dev/null 2>&1
 page=$(curl -s --noproxy '*' --max-time 5 "http://127.0.0.1:$port/vnc.html")
 case "$page" in *EVIL*) ng "AI が画面のページを差し替えられる" ;; *noVNC*) ok "AI は画面のページを差し替えられない" ;; *) ng "画面のページが返らない" ;; esac

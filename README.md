@@ -49,7 +49,8 @@ bin/sandux run "やること"          # 作業を任せる（下の「作業を
 - 画面は `127.0.0.1` だけで公開し、VNC のパスワード（起動ごとに生成）が必要です。
   パスワードは `~/.local/state/sandux/<箱>/vnc-password` に置きます。
 - **コピーと貼り付け**: 画面の中では、文字をドラッグして選んで `Cmd+C`、貼り付けは `Cmd+V` です（Mac 以外は
-  `Ctrl+Shift+C` / `Ctrl+Shift+V`）。箱の端末でも Chromium でも使えます。自動の同期はしません。Mac のクリップボードが
+  `Ctrl+Shift+C` / `Ctrl+Shift+V`）。箱の端末でも Chromium でも使えます。端末では、マウスを離すと選んだ色が消えますが、
+  選べています（画面の上に「選びました」と出ます）。自動の同期はしません。Mac のクリップボードが
   箱に渡るのは `Cmd+V` を押したとき、書き換わるのは `Cmd+C` を押したときだけです。箱からコピーした文字には AI が仕込んだ
   ものが混ざることもあるので、Mac のターミナルに貼る前に中身を確かめてください。
 - **Claude Code へのログイン**: 上のトークンを渡していれば要りません。渡していないときは、箱の端末に出る URL を `c` →
@@ -223,8 +224,11 @@ Mac の `localhost` だけで待ち受けているサービスは、そもそも
   M4 MacBook Air でビルドと遮断の実測（IPv6 を含む）。上の表を参照
 - Mac での画面（noVNC）、Chromium、名前付きの箱の再開、`run` / `apply` も M4 MacBook Air で確認（2026年12月23日）。
   IPv6 のある回線で、箱からの IPv6 の通信が断られることと、塞ぐアドレスを入れ替えられることも確認
+- Mac での `sandux pull` も M4 MacBook Air で確認（2026年12月23日）
+- 画面のコピーと貼り付け（Cmd+C / Cmd+V）は、GitHub の Mac で、本物の Safari と Chrome に実際のキーを送って確認
+  （`tests/mac/`。箱の代わりに偽の画面サーバーを使う）
 - 別のネットワークに移ったときの自動の合わせ直しと、IPv6 で外へ出ないことは、Linux（Docker）の CI で確認（`tests/lan.sh`）
-- **まだ**: Mac で、実際に別の Wi-Fi に移ったときの合わせ直し。Mac の Safari でのコピーと貼り付け。Mac での `sandux pull`。
+- **まだ**: Mac で、実際に別の Wi-Fi に移ったときの合わせ直し。Mac で、本物の箱につないだコピーと貼り付け。
   M4 Mac での RAM / CPU の測り直し。`container build` でのベースの取り直し
 
 ## 安全の境界
@@ -263,5 +267,6 @@ image/etc/                 許可リストと tinyproxy の設定
 tests/smoke.sh             イメージの動作確認（CI）
 tests/diff.sh              diff / apply の確認（箱なしで動く）
 tests/clipboard.sh         画面のコピーと貼り付けの確認（本物のブラウザで動かす）
+tests/mac/run.sh           同じことを Mac の Safari と Chrome で試す（GitHub の Mac 用。Mac のクリップボードを書き換える）
 tests/lan.sh               グローバルアドレスを持つ家庭内LANの機器に届かないことの確認（root が要る）
 ```

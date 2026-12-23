@@ -486,7 +486,7 @@ cmd_start() {
 }
 
 # 起動を待つ（ファイアウォールが入らなければ箱は止まる）。止まったら失敗。
-# Docker は箱の中が準備できる前からポートを受け付けるので、画面が実際に返るまで待つ
+# Docker は箱の中が準備できる前からポートを受け付けるので、画面が実際に返り、端末が使えるまで待つ
 wait_ready() {
   local box="$1" port="$2"
   for _ in $(seq 120); do
@@ -496,7 +496,7 @@ wait_ready() {
     fi
     if { ! command -v curl >/dev/null 2>&1 ||
          curl -fs --noproxy '*' -o /dev/null --max-time 2 "http://127.0.0.1:$port/vnc.html"; } &&
-       limited 5 ctr_exec "$box" sh -c 'DISPLAY=:1 xset q && tmux has-session -t main' >/dev/null 2>&1; then
+       limited 5 ctr_exec "$box" sh -c 'DISPLAY=:1 xset q && tmux list-clients -t main | grep -q .' >/dev/null 2>&1; then
       return 0
     fi
     sleep 0.5
@@ -509,7 +509,8 @@ cmd_view() {
   local sdir; sdir="$(state "$box")"
   [ -f "$sdir/port" ] || die "no state for $box (was it started with this sandux?)"
   local url
-  url="http://127.0.0.1:$(cat "$sdir/port")/vnc.html?autoconnect=1&resize=scale"
+  # t=: 前の版の sandux で開いた画面をブラウザが覚えていても、それを出さないように、毎回違うアドレスにする
+  url="http://127.0.0.1:$(cat "$sdir/port")/vnc.html?autoconnect=1&resize=scale&t=$(date +%s)"
   echo "box:      $box  (mode $(cat "$sdir/mode"))"
   echo "screen:   $url"
   echo "password: $(cat "$sdir/vnc-password")"

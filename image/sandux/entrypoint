@@ -101,7 +101,7 @@ drop=(--inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs)
 #   AI が止めたり、中身を差し替えたりできないようにする
 setpriv --reuid=sandux-web --regid=sandux-web --clear-groups "${drop[@]}" \
   -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
-     /bin/bash -c 'while :; do websockify --web /usr/share/novnc 0.0.0.0:6080 127.0.0.1:5901; sleep 1; done' \
+     /bin/bash -c 'while :; do /usr/local/lib/sandux/novnc --web /usr/share/novnc 0.0.0.0:6080 127.0.0.1:5901; sleep 1; done' \
   </dev/null >/etc/sandux/run/novnc.log 2>&1 &
 
 # --- 4. 権限を捨てて agent に切り替える

@@ -17,7 +17,24 @@ box.style.cssText = 'position:fixed;left:-100px;top:0;width:1px;height:1px;opaci
 document.body.appendChild(box);
 
 const back = () => { box.value = ''; UI.rfb?.focus({ preventScroll: true }); };
-const show = text => UI.showStatus(text, 'normal', 2000);
+const show = (text, ms = 2000) => UI.showStatus(text, 'normal', ms);
+const count = text => `${text.length}文字`;
+const brief = (text) => {
+    const line = text.trim().replace(/\s+/g, ' ');
+    return line.slice(0, 60) + (line.length > 60 ? '…' : '');
+};
+
+// 箱の端末（tmux）は、選び終えた瞬間に色を消す。選べたことが分かるように、選んだ文字とコピーのしかたを出す。
+// 箱の中の AI も「選択」を起こせるので、出すのは、使う人がマウスかキーを操作した直後だけ
+let touched = -Infinity;
+for (const type of ['mouseup', 'keyup']) window.addEventListener(type, () => { touched = performance.now(); }, true);
+const selected = (text) => {
+    if (!text.trim() || performance.now() - touched > 1500) return;
+    show(`選びました（${count(text)}）。${mac ? 'Cmd+C' : 'Ctrl+Shift+C'} でコピーできます: ${brief(text)}`, 4000);
+};
+const receive = UI.clipboardReceive;
+UI.clipboardReceive = (e) => { receive(e); selected(e.detail.text); };
+UI.rfb?.addEventListener('clipboard', e => selected(e.detail.text));    // もうつながっているとき
 
 window.addEventListener('keydown', (e) => {
     const held = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey && !e.metaKey;
@@ -31,14 +48,13 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyC') {
         // 箱で最後に選んだ文字。noVNC が、選ばれるたびにこの欄に入れている
         const text = document.getElementById('noVNC_clipboard_text').value;
-        if (!text) { e.preventDefault(); show('箱の中で、先に文字を選んでください'); return; }
+        if (!text) { e.preventDefault(); show('箱の中で、先に文字をドラッグして選んでください'); return; }
         box.value = text;
         box.focus({ preventScroll: true });
         box.select();
         if (!mac) { e.preventDefault(); document.execCommand('copy'); }  // Ctrl+Shift+C はブラウザのコピーではない
         // 何をコピーしたかを見せる（選んだあとに、AI が中身をすり替えることもできるため）
-        const line = text.trim().replace(/\s+/g, ' ');
-        show(`コピーしました（${text.length}文字）: ${line.slice(0, 60)}${line.length > 60 ? '…' : ''}`);
+        show(`コピーしました（${count(text)}）: ${brief(text)}`);
     } else {
         box.focus({ preventScroll: true });
     }

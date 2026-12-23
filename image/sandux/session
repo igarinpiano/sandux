@@ -19,7 +19,11 @@ Xvnc :1 -geometry "$geometry" -depth 24 \
 for _ in $(seq 100); do [ -S /tmp/.X11-unix/X1 ] && break; sleep 0.1; done
 export DISPLAY=:1
 
-openbox >/tmp/openbox.log 2>&1 &
+# openbox の起動が終わりきる前に端末を開くと、端末は openbox の返事を5秒待つことがあり、その間は何も使えない
+ready=/tmp/.openbox-ready
+rm -f "$ready"
+openbox --startup "touch $ready" >/tmp/openbox.log 2>&1 &
+for _ in $(seq 100); do [ -e "$ready" ] && break; sleep 0.05; done
 
 # トークンかキーを渡されているときは、Claude Code を最初に起動したときのログイン方法の質問を飛ばす
 if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ] && [ ! -e "$HOME/.claude.json" ]; then

@@ -1,0 +1,17 @@
+#!/usr/bin/python3
+# 画面（noVNC）を配る websockify。ページをブラウザに覚えさせない。
+# 何も言わないと、ブラウザはファイルの日付（noVNC の古い日付）から「当分変わらない」と判断し、
+# sandux を新しくしても、同じアドレスで前に開いた古い画面を出し続ける
+from websockify import websocketproxy
+
+handler = websocketproxy.ProxyRequestHandler
+end_headers = handler.end_headers
+
+
+def no_store(self):
+    self.send_header("Cache-Control", "no-store")
+    end_headers(self)
+
+
+handler.end_headers = no_store
+websocketproxy.websockify_init()
