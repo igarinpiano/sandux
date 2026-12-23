@@ -60,10 +60,14 @@ const t = (n, ok, d) => {
   watch(p);
   const err = [];
   p.on('pageerror', (e) => err.push(e.message));
+  // 読み込みの途中で通信が切れても（箱の起動直後に、Chrome がネットワークの変化と見なして切ることがある）、画面が出る
+  let cut = 0;
+  await p.route('**/core/rfb.js', (r) => (cut++ ? r.continue() : r.abort('internetdisconnected')));
   await p.goto(url);
   await p.fill('#noVNC_password_input', pw);
   await p.keyboard.press('Enter');
   await p.waitForTimeout(3000);
+  t('読み込みが途中で切れても、読み直して画面が出る', cut === 2, cut);
   const cv = await p.locator('canvas').first().boundingBox();
   const X = (x) => cv.x + (x * cv.width) / 1600,
     Y = (y) => cv.y + (y * cv.height) / 900;
