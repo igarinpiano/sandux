@@ -38,6 +38,10 @@ bin/sandux test-net              # 通信の遮断を実測する
 bin/sandux run "やること"          # 作業を任せる（下の「作業を任せる」）
 ```
 
+- 名前付きの箱のモードは、最初に起動したときのまま変わりません。違う `--mode` を付けて再開しようとすると断ります。
+  `tmp-` で始まる名前は使い捨ての箱用なので使えません。
+- sandux を更新したら `bin/sandux build` でイメージを作り直してください。前の版で作った名前付きの箱には
+  修正が入らないので、必要なものを取り出してから `reset` で作り直します（起動時にも知らせます）。
 - `ANTHROPIC_API_KEY` か `CLAUDE_CODE_OAUTH_TOKEN`（`claude setup-token` で作る）が設定されていれば、
   その値だけを箱に渡します。箱の中の AI から読めるので、**専用のものを短期間・低予算で**使い、
   作業後に失効させてください。イメージには入れません。
@@ -70,17 +74,24 @@ bin/sandux apply                         # 確かめてから作業フォルダ�
 ```
 
 1. **コミット済みの内容だけ**を新しい使い捨ての箱にコピーします（`git archive HEAD`）。`.git` や、
-   `.env` などの未追跡・未コミットのファイルは入りません
+   `.env` などの未追跡・未コミットのファイルは入りません（`.env` をコミットしていれば入ります）
 2. 箱の中で Claude Code が作業します（画面の tmux の「run」ウィンドウ。`sandux view` で見られます）
 3. 終わるか、時間の上限（既定 60 分、`--timeout`）か費用の上限（既定 $5、`--budget`）に届いたら止め、
-   **最初との差分だけ**を受け取って箱を消します。新しいファイル・削除・実行権限・シンボリックリンク・バイナリも差分に入ります
+   **最初との差分だけ**を受け取って箱を消します。新しいファイル・削除・実行権限・シンボリックリンク・バイナリも差分に入ります。
+   `Ctrl-C` や端末の切断で止めたときも、そこまでの差分を受け取ってから箱を消します（もう一度 `Ctrl-C` で受け取らずに消す）
 4. `sandux diff` で、取り込む前に気をつけるものを知らせます：シンボリックリンク（指す先も）、実行ファイル、
-   バイナリ、サブモジュール、作業フォルダの外を指すパス、`.github/`、`package.json` や `Makefile` などビルドで動くもの、
-   `.envrc` や `mise.toml` などフォルダを開くと読まれる設定、シェルスクリプト
-5. `sandux apply` は `git apply` で取り込むだけです。`npm install`、ビルド、テストは自動では実行しません
+   バイナリ、サブモジュール、`.github/` などサーバーで動くもの、`package.json` や `Makefile`、ロックファイルなどビルドで動くもの、
+   `.envrc`・`mise.toml`・`.vscode/` などフォルダを開くと読まれる設定、`.claude/`・`CLAUDE.md`・`.mcp.json` など
+   手元の AI エージェントが読むもの、シェルスクリプト。一覧は、元のコミットの写しに差分を実際に当てて作ります
+5. `sandux apply` は `git apply` で取り込むだけです。`npm install`、ビルド、テストは自動では実行しません。
+   元のコミットに当てて中身を確かめられない差分（作業フォルダの外や `.git`、未追跡のファイルを触るものなど）は取り込みません
+
+注意点が出ないことは、安全の保証ではありません。ふつうのソースコードに紛れた変更は、差分を読んで確かめてください。
 
 - Claude Code の許可の扱いは、既定で `auto` です（`--permission-mode` で変えられます）
-- 受け取ったものは `~/.local/state/sandux/runs/<日時>/` に残ります（`changes.patch`、`log.txt`、生のログ `stream.jsonl`）。一覧は `sandux runs`
+- 受け取ったものは `~/.local/state/sandux/runs/<日時>/` に残ります（`changes.patch`、`log.txt`、生のログ `stream.jsonl`）。一覧は `sandux runs`。
+  箱の中身は信用できないので、受け取る量に上限があります（差分 256MB、ログはそれぞれ最後の 32MB）。
+  生のログには、端末を操る文字が残っていることがあります
 - `--command 'CMD'` で、Claude Code の代わりにシェルのコマンドを実行できます（試験用）
 - `--keep` を付けると、終わっても箱を消さずに残します
 
@@ -109,7 +120,7 @@ SANDUX_BACKEND=podman bin/sandux  # Podman を使うとき（指定しなけれ�
 - 端末だけでよければ `ssh -t user@vps 'cd sandux && bin/sandux shell'` で tmux に入れます。SSH を切っても作業は続きます。
 - VPS 自身のアドレス（公開 IP を含む）は起動時に集めて、箱から届かないようにします。クラウドのメタデータ
   （169.254.169.254 や Azure の 168.63.129.16）も塞ぎます。
-- 箱は VPS の上で動くので、VPS のファイルや SSH 鍵は渡しません（Mac と同じく、渡すのは `ANTHROPIC_API_KEY` だけ）。
+- 箱は VPS の上で動くので、VPS のファイルや SSH 鍵は渡しません（Mac と同じく、渡すのは Claude のキーかトークンだけ）。
 
 ### 動作を確かめた環境
 
@@ -145,10 +156,15 @@ Apple の `container` の `--internal` ネットワークは、IP アドレス�
 2. 開発モードなら許可リスト付きプロキシを起動する
 3. [`setpriv`](image/sandux/entrypoint) でケーパビリティをすべて捨て、`no_new_privs` を付けて `agent` に切り替える。
    この後、箱の中に root のプロセスは残らず、AI はルールを読むことも変えることもできない
+4. 画面のページ（noVNC）は、AI とは別のユーザーで動かす。Mac のブラウザが開くページなので、AI が差し替えられると、
+   ブラウザが許可リストの抜け道になってしまうため。6080 番から返事ができるのもこのユーザーだけにしている
+5. vsock（VM とホストの間の通信路）はファイアウォールでは塞げないので、seccomp で止める
 
 塞ぐ宛先: RFC1918、CGNAT（100.64/10）、リンクローカル（169.254/16、クラウドのメタデータを含む）、
 ループバック、IPv6 のユニークローカル・リンクローカル・マルチキャストなど。加えて、起動時に Mac / ホスト自身の
-IP アドレス（IPv4 / IPv6）を集めて塞ぎます。例外は `/etc/resolv.conf` のネームサーバーへの DNS（53番）だけで、
+IP アドレス（IPv4 / IPv6）と、それと同じネットワークの範囲（IPv6 ならふつう /64）を集めて塞ぎます。家庭内LANの機器も
+IPv6 ではグローバルアドレスを持つためです。名前付きの箱は、`sandux start --name` で開き直すたびに、いまのネットワークに
+合わせ直します（箱を動かしたまま別の Wi-Fi などに移ったときも、これを実行してください）。例外は `/etc/resolv.conf` のネームサーバーへの DNS（53番）だけで、
 開発モードではそれもプロキシだけに許します。
 
 ## 実測（`sandux test-net`）
@@ -159,6 +175,8 @@ Mac（ホスト）側に待ち受けを立てて、次の3つを順に試しま�
 2. **調査モードの箱**: 待ち受け（ゲートウェイと Mac の各 IP）に届かず、インターネットには IP 直指定で届くか
 3. **開発モードの箱**: 待ち受けにもインターネットにも直接は届かず、許可リストの行き先だけプロキシを通るか
 
+「接続を拒否された」は相手まで届いた証拠なので、NG として数えます。
+
 家庭内 LAN の機器も試すには `--lan 192.168.1.1:80` のように足します（ルーターの管理画面など）。
 Mac の `localhost` だけで待ち受けているサービスは、そもそも箱から見えないため対照実験ができません。
 
@@ -166,7 +184,8 @@ Mac の `localhost` だけで待ち受けているサービスは、そもそも
 
 - 確かめた: Linux（Docker / Podman）は GitHub Actions でビルド・動作確認・遮断の実測。Mac（Apple container）は
   M4 MacBook Air でビルドと遮断の実測（IPv6 を含む）。上の表を参照
-- **まだ**: Mac での画面（noVNC）と Chromium の動作確認。M4 Mac での RAM / CPU の測り直し。
+- **まだ**: 2026年12月23日の変更（同じネットワークの範囲を塞ぐ、vsock を止める、noVNC を別のユーザーで動かす、など）のあとの
+  Mac での実測。イメージを作り直して `bin/sandux test-net` を実行してください。Mac での画面（noVNC）と Chromium の動作確認。M4 Mac での RAM / CPU の測り直し。
   `container build` でのベースの取り直し
 
 ## 安全の境界
@@ -175,9 +194,12 @@ Mac の `localhost` だけで待ち受けているサービスは、そもそも
 外へ送られるおそれがあります。盗まれて困るものは中に入れないでください。Claude Code に読ませたコードは、
 作業のために Anthropic の API へ送られます。
 
-- SSH 鍵・Git の認証・Mac の環境変数は渡さない（渡すのは `ANTHROPIC_API_KEY` だけ）
+- SSH 鍵・Git の認証・Mac の環境変数は渡さない（渡すのは `ANTHROPIC_API_KEY` か `CLAUDE_CODE_OAUTH_TOKEN` だけ）
 - 箱のブラウザでは個人アカウントにログインしない
 - イメージは作った時点で止まる。`bin/sandux build --pull` で定期的に作り直す
+- 調査モードでは、ルーターのインターネット側のアドレスや、クラウドで VM に外から割り当てられた公開 IP（VM 自身には
+  見えない）は、ふつうのインターネットの宛先と区別できず、塞げない
+- `sandux shell` は、自分の端末を箱の中の tmux につなぐ。箱が端末に送る文字は止められないので、心配なら画面（noVNC）を使う
 - `sudo` がないので AI は `apt install` できない。必要なものは `Containerfile` に足して作り直す
 
 ## ファイル
@@ -189,8 +211,12 @@ image/sandux/entrypoint    箱の最初のプロセス（ファイアウォー�
 image/sandux/firewall      nftables のルール
 image/sandux/session       デスクトップ（Xvnc / openbox / xterm+tmux / noVNC）
 image/sandux/nettest       箱の中から遮断を確かめる（sandux-nettest）
+image/sandux/prepare       渡されたコピーを広げ、差分の起点を作る
 image/sandux/agent-run     sandux run の作業を箱の中で1回動かす
 image/sandux/export        箱の中の変更を差分として書き出す
+image/sandux/make-seccomp  vsock を止める seccomp フィルターを作る（イメージを作るときに使う）
 image/etc/                 許可リストと tinyproxy の設定
 tests/smoke.sh             イメージの動作確認（CI）
+tests/diff.sh              diff / apply の確認（箱なしで動く）
+tests/lan.sh               グローバルアドレスを持つ家庭内LANの機器に届かないことの確認（root が要る）
 ```

@@ -22,7 +22,9 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
-      - run: shellcheck -S warning -s bash bin/sandux image/sandux/entrypoint image/sandux/firewall image/sandux/nettest image/sandux/session tests/*.sh
+      - run: shellcheck -S warning -s bash bin/sandux image/sandux/{agent-run,entrypoint,export,firewall,nettest,prepare,session} tests/*.sh
+      - name: diff / apply test
+        run: tests/diff.sh
 
   image:
     runs-on: ubuntu-24.04
@@ -52,11 +54,21 @@ jobs:
         run: |
           set -o pipefail
           SANDUX_NO_OPEN=1 SANDUX_BACKEND=docker bin/sandux test-net 2>&1 | tee nettest.log
+      # 家庭内LANの機器は IPv6 ではグローバルアドレスを持つ。Docker の IPv6 を有効にして、それにも届かないか試す
+      - name: LAN test (IPv6)
+        if: always()
+        run: |
+          set -o pipefail
+          { cat /etc/docker/daemon.json 2>/dev/null || echo '{}'; } |
+            jq '. + {"ipv6": true, "fixed-cidr-v6": "fd00:17::/64"}' > daemon.json
+          sudo install -m 0644 daemon.json /etc/docker/daemon.json
+          sudo systemctl restart docker
+          sudo tests/lan.sh 2>&1 | tee lan.log
       - name: summary
         if: always()
         run: |
           # 結果の行を注釈にも出す（ログを開かなくても見えるように）
-          for f in smoke.log nettest.log; do
+          for f in smoke.log nettest.log lan.log; do
             [ -f "$f" ] || continue
             grep -E '^(NG|SKIP) ' "$f" | while read -r line; do echo "::warning title=$f::$line"; done
             n_ok=$(grep -c '^OK ' "$f" || true); n_ng=$(grep -c '^NG ' "$f" || true)
@@ -140,7 +152,8 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
       - name: set up QEMU
-        run: docker run --privileged --rm tonistiigi/binfmt --install arm64
+        # --privileged で動かすので、中身が変わらないようにダイジェストで固定する（2026年12月の latest）
+        run: docker run --privileged --rm tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
       - name: build (linux/arm64)
         run: docker buildx build --platform linux/arm64 --load -t sandux:arm64 -f Containerfile .
       - name: tools
