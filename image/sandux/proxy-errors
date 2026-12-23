@@ -1,0 +1,14 @@
+#!/bin/bash
+# 許可リスト付きプロキシが、行き先につなげなかった理由を調べる（root で実行する。sandux test-net が使う）。
+# つなげなかったことがなければ、何も出さない
+log=/var/log/sandux/proxy.log
+grep -h 'Could not' "$log" 2>/dev/null | tail -3
+as_proxy() { setpriv --reuid=tinyproxy --clear-groups -- "$@"; }   # 開発モードで外に出られるのはこのユーザーだけ
+for host in $(sed -n 's/.*Could not establish a connection to \([A-Za-z0-9.-]*\):.*/\1/p' "$log" 2>/dev/null | sort -u | tail -3); do
+  for addr in $(as_proxy getent ahosts "$host" | awk '{print $1}' | sort -u); do
+    if err=$(as_proxy timeout 5 bash -c "exec 3<>/dev/tcp/$addr/443" 2>&1); then err="つながる"; else err="${err##*: }"; fi
+    echo "$host → $addr: $err"
+  done
+  # 断ったのがこの箱のファイアウォールなら、その行の数が増えている
+  nft list chain inet sandux output | grep -E 'counter packets [1-9]' | sed 's/^[[:space:]]*//'
+done

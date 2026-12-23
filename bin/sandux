@@ -622,9 +622,8 @@ while True:
     remove_box "$box"
     SANDUX_NO_OPEN=1 cmd_start --internal --name "nettest-$m" --mode "$m" >/dev/null
     ctr_exec "$box" /usr/local/lib/sandux/nettest "${hosts[@]}" || rc=1
-    # 許可した行き先につながらなかったときに、理由が分かるように（プロキシの記録は root でしか読めない）
-    "$CLI" exec --user root "$box" sh -c 'grep -h "Could not" /var/log/sandux/proxy.log 2>/dev/null | tail -3' 2>/dev/null |
-      clean | sed 's/^/      proxy: /' || true
+    # 許可した行き先につながらなかったときに、理由が分かるように
+    "$CLI" exec --user root "$box" /usr/local/lib/sandux/proxy-errors 2>/dev/null | clean | sed 's/^/      proxy: /' || true
     # IPv6 のない回線では実際に試せないので、ルールが入っていることだけでも確かめる
     if grep -q 'meta nfproto ipv6 .*reject' <<<"$("$CLI" exec --user root "$box" nft list chain inet sandux output 2>&1)"; then
       echo "OK    IPv6 で外へ出さないルールが入っている"
