@@ -6,5 +6,9 @@
   sandux-nettest             通信の遮断を箱の中から確かめる
   cat /etc/sandux/run/mode   いまのモード（dev / research）
 
+  コピー: 文字をドラッグして選び、Cmd+C    貼り付け: Cmd+V （Mac 以外は Ctrl+Shift+C / V）
+  Claude Code にログインするとき: URL が出たら c を押し、Cmd+C でコピーして、
+  箱の中ではなく Mac のブラウザで開きます。出てきたコードを Cmd+V で貼ります。
+
   割り込むときは、先にこの端末で Esc を押して Claude Code を止めてください。
 

@@ -48,6 +48,13 @@ bin/sandux run "やること"          # 作業を任せる（下の「作業を
   作業後に失効させてください。イメージには入れません。
 - 画面は `127.0.0.1` だけで公開し、VNC のパスワード（起動ごとに生成）が必要です。
   パスワードは `~/.local/state/sandux/<箱>/vnc-password` に置きます。
+- **コピーと貼り付け**: 画面の中では、文字をドラッグして選んで `Cmd+C`、貼り付けは `Cmd+V` です（Mac 以外は
+  `Ctrl+Shift+C` / `Ctrl+Shift+V`）。箱の端末でも Chromium でも使えます。自動の同期はしません。Mac のクリップボードが
+  箱に渡るのは `Cmd+V` を押したとき、書き換わるのは `Cmd+C` を押したときだけです。箱からコピーした文字には AI が仕込んだ
+  ものが混ざることもあるので、Mac のターミナルに貼る前に中身を確かめてください。
+- **Claude Code へのログイン**: 上のトークンを渡していれば要りません。渡していないときは、箱の端末に出る URL を `c` →
+  `Cmd+C` でコピーして **Mac のブラウザ**で開き、出てきたコードを `Cmd+V` で貼ります。箱のブラウザでログインすると、
+  その状態を箱の中の AI も使えてしまうので、箱のブラウザでは開かないようにしています。
 - 箱の中では、左の端末の tmux で作業します。割り込むときは先に `Esc` で Claude Code を止めてください。
 - 上限の既定は CPU 4、メモリ 6G（`--cpus` / `--memory`）。Docker ではプロセス数も 2048 に制限します。
 
@@ -154,7 +161,7 @@ SANDUX_BACKEND=podman bin/sandux  # Podman を使うとき（指定しなけれ�
 | Linux x86_64 + Docker | CI（GitHub Actions, Ubuntu 24.04）でビルド・動作確認・遮断の実測 |
 | Linux x86_64 + Podman（root なし） | CI で同じ確認 |
 | Linux arm64 + Docker | CI（本物の arm64、Ubuntu 24.04）で同じ確認 |
-| Mac（Apple container） | M4 MacBook Air（macOS 27.2.1）でビルドと遮断の実測。IPv6 のある回線で、Mac の IPv4 / IPv6 アドレスと家庭内LANに届かないことを確認（2026年12月22日）。画面（noVNC）、Chromium、名前付きの箱の再開、`run` / `apply`、vsock を開けないことも確認（2026年12月23日。IPv6 のない回線）。ビルドには空きが20GBほど要る |
+| Mac（Apple container） | M4 MacBook Air（macOS 27.2.1）でビルドと遮断の実測。IPv6 のある回線で、Mac の IPv4 / IPv6 アドレスと家庭内LANに届かないことを確認（2026年12月22日）。画面（noVNC）、Chromium、名前付きの箱の再開、`run` / `apply`、vsock を開けないことも確認（2026年12月23日。IPv6 のある回線でも確認）。ビルドには空きが20GBほど要る |
 | Windows | まだ。WSL2 の Ubuntu の中から Docker で `bin/sandux` を動かせば、Linux とほぼ同じになる想定。PowerShell から直接は使えない（起動スクリプトが bash のため） |
 
 ## 2つのモードと通信ルール
@@ -214,9 +221,10 @@ Mac の `localhost` だけで待ち受けているサービスは、そもそも
 
 - 確かめた: Linux（Docker / Podman）は GitHub Actions でビルド・動作確認・遮断の実測。Mac（Apple container）は
   M4 MacBook Air でビルドと遮断の実測（IPv6 を含む）。上の表を参照
-- Mac での画面（noVNC）、Chromium、名前付きの箱の再開、`run` / `apply` も M4 MacBook Air で確認（2026年12月23日）
+- Mac での画面（noVNC）、Chromium、名前付きの箱の再開、`run` / `apply` も M4 MacBook Air で確認（2026年12月23日）。
+  IPv6 のある回線で、箱からの IPv6 の通信が断られることと、塞ぐアドレスを入れ替えられることも確認
 - 別のネットワークに移ったときの自動の合わせ直しと、IPv6 で外へ出ないことは、Linux（Docker）の CI で確認（`tests/lan.sh`）
-- **まだ**: その2つの Mac での実測（`bin/sandux test-net` で仕組みを確かめられる）。
+- **まだ**: Mac で、実際に別の Wi-Fi に移ったときの合わせ直し。Mac の Safari でのコピーと貼り付け。Mac での `sandux pull`。
   M4 Mac での RAM / CPU の測り直し。`container build` でのベースの取り直し
 
 ## 安全の境界
@@ -248,9 +256,12 @@ image/sandux/prepare       渡されたコピーを広げ、差分の起点を�
 image/sandux/agent-run     sandux run の作業を箱の中で1回動かす
 image/sandux/export        箱の中の変更を差分として書き出す
 image/sandux/make-seccomp  vsock を止める seccomp フィルターを作る（イメージを作るときに使う）
+image/sandux/open-url      箱の中から URL を開くときに通す（Claude のログインは箱で開かない）
+image/novnc/               画面（noVNC）に足すコピーと貼り付けのキー
 image/etc/                 許可リストと tinyproxy の設定
 .github/workflows/         PR の確認（ci.yml）と、イメージの自動ビルド（publish.yml）
 tests/smoke.sh             イメージの動作確認（CI）
 tests/diff.sh              diff / apply の確認（箱なしで動く）
+tests/clipboard.sh         画面のコピーと貼り付けの確認（本物のブラウザで動かす）
 tests/lan.sh               グローバルアドレスを持つ家庭内LANの機器に届かないことの確認（root が要る）
 ```
