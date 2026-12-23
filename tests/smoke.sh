@@ -39,6 +39,10 @@ for mode in dev research; do
   ex env | grep -q sandux-leaktest && ng "$mode: この機械のプロキシの環境変数が箱に渡っている" || ok "$mode: この機械のプロキシの環境変数は箱に渡らない"
   ex getent hosts localhost >/dev/null && ok "$mode: localhost を引ける" || ng "$mode: localhost を引けない"
 
+  # Claude のログインは箱のブラウザで開かない（失敗を返すと、Claude Code が URL を端末に出す）
+  ex sh -c '"$BROWSER" https://claude.com/x' >/dev/null 2>&1 && ng "$mode: Claude のログインを箱のブラウザで開いてしまう" || ok "$mode: Claude のログインを箱のブラウザで開かない"
+  curl -fs --noproxy '*' "http://127.0.0.1:$port/app/sandux-clipboard.js" | grep -q clipboardPasteFrom && ok "$mode: 画面にコピーと貼り付けのキーがある" || ng "$mode: 画面にコピーと貼り付けのキーがない"
+
   v=$(ex claude --version 2>&1) && ok "$mode: Claude Code $v" || ng "$mode: claude が動かない: $v"
   v=$(ex playwright-cli --version 2>&1) && ok "$mode: playwright-cli $v" || ng "$mode: playwright-cli が動かない: $v"
   v=$(ex mise --version 2>&1) && ok "$mode: mise $v" || ng "$mode: mise が動かない: $v"
@@ -107,6 +111,13 @@ done
 grep -q '^### 2/3' "$log" && ok "test-net を続けて実行できる" || ng "test-net を続けて実行できない: $(tail -1 "$log")"
 [ -z "$("$CLI" ps -aq --filter name=sandux-nettest)" ] && ok "test-net を途中で止めても箱が残らない" || ng "test-net を途中で止めると箱が残る"
 rm -f "$log"
+
+# トークンを渡したら、最初の起動でログイン方法を聞かれない
+out=$(CLAUDE_CODE_OAUTH_TOKEN=dummy "$S" start --name smoke-token 2>&1) || ng "トークンを渡した箱を起動できない: $(printf '%s' "$out" | tail -1)"
+box=sandux-smoke-token; ex tmux send-keys -t main claude Enter; scr=""
+for _ in $(seq 20); do sleep 1; scr=$(ex tmux capture-pane -p -t main); case "$scr" in *"trust this folder"*|*"login method"*|*"text style"*) break ;; esac; done
+case "$scr" in *"trust this folder"*) ok "トークンを渡すと、ログイン方法を聞かれない" ;; *) ng "トークンを渡したのに、最初の質問が出る"; printf '%s\n' "$scr" | grep -v '^ *$' | tail -8 ;; esac
+"$S" reset smoke-token >/dev/null 2>&1
 
 # sandux run: コピーを渡して差分を受け取る（Claude Code の代わりにコマンドで）
 echo "### run"

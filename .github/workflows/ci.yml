@@ -54,6 +54,17 @@ jobs:
         run: |
           set -o pipefail
           SANDUX_NO_OPEN=1 SANDUX_BACKEND=docker bin/sandux test-net 2>&1 | tee nettest.log
+      # 画面のコピーと貼り付けを、ランナーに入っている Chrome で試す（arm64 には Chrome がない）
+      - name: clipboard test
+        if: always()
+        env:
+          SANDUX_BACKEND: docker
+          PW_CHANNEL: chrome
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+        run: |
+          set -o pipefail
+          npm install --silent --no-fund --no-audit --prefix "$RUNNER_TEMP/pw" playwright-core@1.66.1
+          tests/clipboard.sh 2>&1 | tee clipboard.log
       # 家庭内LANの機器は IPv6 ではグローバルアドレスを持つ。Docker の IPv6 を有効にして、それにも届かないか試す
       - name: LAN test (IPv6)
         if: always()
@@ -68,7 +79,7 @@ jobs:
         if: always()
         run: |
           # 結果の行を注釈にも出す（ログを開かなくても見えるように）
-          for f in smoke.log nettest.log lan.log; do
+          for f in smoke.log nettest.log clipboard.log lan.log; do
             [ -f "$f" ] || continue
             grep -E '^(NG|SKIP) ' "$f" | while read -r line; do echo "::warning title=$f::$line"; done
             n_ok=$(grep -c '^OK ' "$f" || true); n_ng=$(grep -c '^NG ' "$f" || true)

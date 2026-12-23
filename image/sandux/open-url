@@ -1,0 +1,8 @@
+#!/bin/bash
+# 箱の中のプログラムが URL を開くときに呼ばれる（環境変数 BROWSER）。
+# Claude のログインは箱のブラウザで開かない。ログインした状態を箱の中の AI が使えてしまううえ、開発モードでは
+# 行き先が許可リストになく、開けない。失敗を返すと、Claude Code が URL を端末に出すので、Mac のブラウザで開いてもらう
+case "${1:-}" in
+  https://claude.com/*|https://claude.ai/*|https://platform.claude.com/*|https://console.anthropic.com/*) exit 1 ;;
+esac
+exec xdg-open "$@"

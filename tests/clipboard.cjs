@@ -1,0 +1,132 @@
+// 画面（noVNC）のコピーと貼り付けを、本物のブラウザで確かめる。tests/clipboard.sh から呼ばれる
+//   node clipboard.cjs URL パスワード mac|other 箱の名前
+const { execSync } = require('child_process');
+let pw_;
+try {
+  pw_ = require('playwright-core');
+} catch {
+  pw_ = require('playwright');
+}
+const { chromium } = pw_;
+const [, , url, pw, mode, box] = process.argv;
+const mac = mode === 'mac';
+const cli = process.env.SANDUX_BACKEND || 'docker';
+const sh = (c) => execSync(`${cli} exec --user agent ${box} ${c}`).toString();
+const last = () => sh('tmux capture-pane -p -t main').trimEnd().split('\n').pop();
+let bad = 0;
+const t = (n, ok, d) => {
+  console.log((ok ? 'OK    ' : 'NG    ') + mode + ': ' + n + (ok ? '' : ' : ' + JSON.stringify(d)));
+  if (!ok) bad = 1;
+};
+(async () => {
+  const b = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {});
+  const c = await b.newContext({
+    viewport: { width: 1600, height: 900 },
+    permissions: ['clipboard-read', 'clipboard-write'],
+  });
+  if (mac) await c.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' }));
+  const p = await c.newPage();
+  const err = [];
+  p.on('pageerror', (e) => err.push(e.message));
+  await p.goto(url);
+  await p.fill('#noVNC_password_input', pw);
+  await p.keyboard.press('Enter');
+  await p.waitForTimeout(3000);
+  const cv = await p.locator('canvas').first().boundingBox();
+  const X = (x) => cv.x + (x * cv.width) / 1600,
+    Y = (y) => cv.y + (y * cv.height) / 900;
+  const setClip = (s) => p.evaluate((s) => navigator.clipboard.writeText(s), s),
+    getClip = () => p.evaluate(() => navigator.clipboard.readText());
+  const drag = async () => {
+    await p.mouse.move(X(8), Y(38));
+    await p.mouse.down();
+    await p.mouse.move(X(80), Y(38), { steps: 5 });
+    await p.mouse.move(X(200), Y(38), { steps: 8 });
+    await p.mouse.up();
+    await p.waitForTimeout(900);
+  };
+  // Linux のブラウザでは Cmd+C/V が効かないので、Mac のブラウザがすることを代わりに起こす
+  const V = async (s) => {
+    if (!mac) {
+      await p.keyboard.press('Control+Shift+V');
+    } else {
+      await p.keyboard.down('Meta');
+      await p.keyboard.down('v');
+      await p.evaluate((s) => {
+        const d = new DataTransfer();
+        d.setData('text/plain', s);
+        document.activeElement.dispatchEvent(
+          new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }),
+        );
+      }, s);
+      await p.keyboard.up('v');
+      await p.keyboard.up('Meta');
+    }
+    await p.waitForTimeout(900);
+  };
+  const C = async () => {
+    if (!mac) {
+      await p.keyboard.press('Control+Shift+C');
+    } else {
+      await p.keyboard.down('Meta');
+      await p.keyboard.down('c');
+      await p.evaluate(() => document.execCommand('copy'));
+      await p.keyboard.up('c');
+      await p.keyboard.up('Meta');
+    }
+    await p.waitForTimeout(500);
+  };
+  await p.mouse.click(X(300), Y(500));
+  await setClip('MAC-SECRET');
+  sh(`tmux send-keys -t main "clear; echo 箱の文字-from-box" Enter`);
+  await p.waitForTimeout(800);
+  await drag();
+  t('選んだだけでは、Mac のクリップボードは変わらない', (await getClip()) === 'MAC-SECRET', await getClip());
+  await C();
+  t(
+    'ふつうのドラッグで選び、キーでコピーできる（日本語も）',
+    (await getClip()).includes('箱の文字-from-box'),
+    await getClip(),
+  );
+  const st = await p.evaluate(() => document.getElementById('noVNC_status').textContent);
+  t('コピーした中身を表示する', st.includes('箱の文字'), st);
+  const s1 = '貼り付け-ABC 123';
+  await setClip(s1);
+  sh('tmux send-keys -t main C-c');
+  await p.waitForTimeout(400);
+  const before = last();
+  t('Mac でコピーしただけでは、箱に入らない', !before.includes('ABC'), before);
+  await V(s1);
+  t('キーで端末に貼り付けられる（日本語も）', last().endsWith('$ ' + s1), last());
+  await p.keyboard.type('xyz');
+  await p.waitForTimeout(500);
+  t('貼り付けのあとも、ふつうに打てる', last().endsWith(s1 + 'xyz'), last());
+  await p.keyboard.press('Control+c');
+  await p.waitForTimeout(400);
+  t('Ctrl+C は、これまでどおり箱に届く', /\$\s*$/.test(last()), last());
+  sh(
+    'sh -c "printf %s \\"<body style=margin:0><textarea id=a style=width:900px;height:400px autofocus></textarea>\\" > /tmp/t.html"',
+  );
+  execSync(
+    `${cli} exec -d --user agent ${box} chromium --no-first-run --user-data-dir=/tmp/cprof --window-position=600,0 --window-size=1000,800 file:///tmp/t.html`,
+  );
+  await p.waitForTimeout(7000);
+  await p.mouse.click(X(900), Y(300));
+  await p.waitForTimeout(500);
+  const s2 = 'chromium-貼り付け';
+  await setClip(s2);
+  await V(s2);
+  await p.keyboard.type('Z');
+  await p.waitForTimeout(500);
+  await setClip('');
+  await p.keyboard.press('Control+a');
+  await p.waitForTimeout(900);
+  await C();
+  t('箱の Chromium でも、貼り付けとコピーができる', (await getClip()) === s2 + 'Z', await getClip());
+  t('画面のエラーがない', err.length === 0, err);
+  await b.close();
+  process.exit(bad);
+})().catch((e) => {
+  console.log('NG    ' + e.message);
+  process.exit(1);
+});

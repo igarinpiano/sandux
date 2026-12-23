@@ -61,6 +61,16 @@ jobs:
         run: tests/smoke.sh
       - name: network test (test-net)
         run: SANDUX_NO_OPEN=1 bin/sandux test-net
+      # 画面のコピーと貼り付けを、ランナーに入っている Chrome で試す（arm64 には Chrome がない）
+      - name: clipboard test
+        if: matrix.arch == 'amd64'
+        env:
+          SANDUX_BACKEND: docker
+          PW_CHANNEL: chrome
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+        run: |
+          npm install --silent --no-fund --no-audit --prefix "$RUNNER_TEMP/pw" playwright-core@1.66.1
+          tests/clipboard.sh
       - name: push
         env:
           TOKEN: ${{ github.token }}

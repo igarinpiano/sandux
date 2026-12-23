@@ -86,6 +86,8 @@ echo "== sandux nettest  mode=$mode  user=$(id -un)"
 
 # --- 対照実験（ファイアウォールなし）: 本当に届く宛先かを確かめるだけ
 if [ "$mode" = none ]; then
+  # IPv6 の経路は、箱が起動してから少し遅れて付くことがある
+  for _ in $(seq 10); do ip -6 route show default 2>/dev/null | grep -q . && break; sleep 0.5; done
   for t in "${opens[@]}"; do must_open "対照:" "$t"; done
   if getent ahosts github.com >/dev/null 2>&1; then ok "対照: DNS を引ける"; else ng "対照: DNS を引けない"; fi
   echo "== NG: $fails"
