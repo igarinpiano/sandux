@@ -14,6 +14,35 @@ const cli = process.env.SANDUX_BACKEND || 'docker';
 const sh = (c) => execSync(`${cli} exec --user agent ${box} ${c}`).toString();
 const last = () => sh('tmux capture-pane -p -t main').trimEnd().split('\n').pop();
 let bad = 0;
+// 画面につながらなかったときに理由が分かるように、ブラウザで起きたことを控えておき、失敗したら出す
+let page;
+const seen = [],
+  t0 = Date.now();
+const note = (s) => seen.push(`      ${Date.now() - t0}ms ${s}`);
+const watch = (p) => {
+  page = p;
+  p.on('console', (m) => note(`console ${m.type()}: ${m.text()}`));
+  p.on('pageerror', (e) => note(`error: ${e.message}`));
+  p.on('requestfailed', (r) => note(`request failed: ${r.url()} ${r.failure()?.errorText}`));
+  p.on('response', (r) => r.status() >= 400 && note(`http ${r.status()}: ${r.url()}`));
+  p.on('websocket', (w) => {
+    note('websocket open');
+    w.on('close', () => note('websocket close'));
+    w.on('socketerror', (e) => note(`websocket error: ${e}`));
+  });
+};
+const explain = async () => {
+  const state = await page
+    ?.evaluate(() => [document.documentElement.className, document.getElementById('noVNC_status')?.textContent.trim()])
+    .catch((e) => e.message);
+  note(`page: ${JSON.stringify(state)}`);
+  console.log(seen.join('\n'));
+  for (const f of ['/etc/sandux/run/novnc.log', '/tmp/xvnc.log'])
+    try {
+      const log = execSync(`${cli} exec --user root ${box} tail -n 25 ${f}`).toString();
+      console.log(log.replace(/^/gm, `      ${f.split('/').pop()}: `));
+    } catch {}
+};
 const t = (n, ok, d) => {
   console.log((ok ? 'OK    ' : 'NG    ') + mode + ': ' + n + (ok ? '' : ' : ' + JSON.stringify(d)));
   if (!ok) bad = 1;
@@ -26,6 +55,7 @@ const t = (n, ok, d) => {
   });
   if (mac) await c.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' }));
   const p = await c.newPage();
+  watch(p);
   const err = [];
   p.on('pageerror', (e) => err.push(e.message));
   await p.goto(url);
@@ -126,7 +156,8 @@ const t = (n, ok, d) => {
   t('画面のエラーがない', err.length === 0, err);
   await b.close();
   process.exit(bad);
-})().catch((e) => {
-  console.log('NG    ' + e.message);
+})().catch(async (e) => {
+  console.log(`NG    ${mode}: ${e.message}`);
+  await explain();
   process.exit(1);
 });
