@@ -36,6 +36,8 @@ const explain = async () => {
     ?.evaluate(() => [document.documentElement.className, document.getElementById('noVNC_status')?.textContent.trim()])
     .catch((e) => e.message);
   note(`page: ${JSON.stringify(state)}`);
+  const selected = await page?.evaluate(() => document.getElementById('noVNC_clipboard_text')?.value).catch(() => '');
+  note(`selected in the box: ${JSON.stringify(selected)}`);
   console.log(seen.join('\n'));
   for (const f of ['/etc/sandux/run/novnc.log', '/tmp/xvnc.log'])
     try {
@@ -135,12 +137,16 @@ const t = (n, ok, d) => {
   await p.waitForTimeout(400);
   t('Ctrl+C は、これまでどおり箱に届く', /\$\s*$/.test(last()), last());
   sh(
-    'sh -c "printf %s \\"<body style=margin:0><textarea id=a style=width:900px;height:400px autofocus></textarea>\\" > /tmp/t.html"',
+    'sh -c "printf %s \\"<title>SANDUX-TEST</title><body style=margin:0><textarea id=a style=width:900px;height:400px autofocus></textarea>\\" > /tmp/t.html"',
   );
   execSync(
     `${cli} exec -d --user agent ${box} chromium --no-first-run --user-data-dir=/tmp/cprof --window-position=600,0 --window-size=1000,800 file:///tmp/t.html`,
   );
-  await p.waitForTimeout(7000);
+  // 窓が出てから操作する（出るまでの時間は、機械の混み具合で変わる）
+  const windows = () => sh(`sh -c "DISPLAY=:1 xwininfo -root -tree"`);
+  for (let i = 0; i < 60 && !windows().includes('SANDUX-TEST'); i++) await p.waitForTimeout(500);
+  note(`windows:\n${windows().replace(/^/gm, '        ')}`);
+  await p.waitForTimeout(3000);
   await p.mouse.click(X(900), Y(300));
   await p.waitForTimeout(500);
   const s2 = 'chromium-貼り付け';
@@ -154,6 +160,7 @@ const t = (n, ok, d) => {
   await C();
   t('箱の Chromium でも、貼り付けとコピーができる', (await getClip()) === s2 + 'Z', await getClip());
   t('画面のエラーがない', err.length === 0, err);
+  if (bad) await explain();
   await b.close();
   process.exit(bad);
 })().catch(async (e) => {

@@ -140,45 +140,6 @@ jobs:
             done
           fi
 
-  # 一時的: 画面につながらないことがある件（clipboard test）を起こして、理由を記録する
-  screen-debug:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix: { n: [1, 2, 3] }
-    env:
-      SANDUX_BACKEND: docker
-      SANDUX_NO_OPEN: 1
-      PW_CHANNEL: chrome
-    steps:
-      - name: checkout
-        env:
-          TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          git init -q --object-format=sha256 .
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
-          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
-          git checkout -q FETCH_HEAD
-      - run: bin/sandux build > build.log 2>&1 || { tail -30 build.log; exit 1; }
-      - name: probe
-        run: |
-          export NODE_PATH="$RUNNER_TEMP/pw/node_modules"
-          npm install --silent --no-fund --no-audit --prefix "$RUNNER_TEMP/pw" playwright-core@1.66.1
-          set +e
-          ok=0; ng=0; i=0; end=$((SECONDS + 330))
-          bin/sandux start --name keep > /dev/null 2>&1
-          while [ $SECONDS -lt $end ]; do
-            i=$((i + 1)); bin/sandux start --name s > start.log 2>&1 || cat start.log
-            d=~/.local/state/sandux/sandux-s
-            if timeout 60 node tests/probe.cjs "http://127.0.0.1:$(cat $d/port)/vnc.html?autoconnect=1&resize=scale" "$(cat $d/vnc-password)" sandux-s > p.log 2>&1
-            then ok=$((ok + 1)); else ng=$((ng + 1)); echo "### 失敗 $i 回目"; cat p.log; fi
-            bin/sandux reset s > /dev/null 2>&1
-          done
-          echo "RESULT ok=$ok ng=$ng"
-
   # arm64（Apple silicon の Mac や arm の VPS 向け）。本物の arm64 で、x86_64 と同じ確認をする
   arm64:
     runs-on: ubuntu-24.04-arm
