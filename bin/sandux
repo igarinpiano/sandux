@@ -19,7 +19,10 @@ STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sandux"
 PREFIX="sandux-"
 
 die()  { echo "sandux: $*" >&2; exit 1; }
-info() { echo "sandux: $*" >&2; }
+info() { echo "sandux: $*" >&2 || true; }
+# 出力先が先に終わっても（| tee を付けて Ctrl-C で止めた、| head など）、そこで落ちずに後始末まで続ける。
+# 落ちると、API キーを持った箱が動いたまま残る
+trap 'exec >/dev/null 2>&1' PIPE
 
 usage() {
   cat <<'EOF'
