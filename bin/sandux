@@ -504,14 +504,19 @@ cmd_test_net() {
     python3 -I -c '
 import socket, sys
 port = int(sys.argv[1])
+def listen(family, addr):
+    s = socket.socket(family, socket.SOCK_STREAM)
+    # 直前の test-net の接続の後始末が OS に残っていても（1分ほど）、同じポートで待ち受けられるように
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if family == socket.AF_INET6:
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+    s.bind((addr, port))
+    s.listen(16)
+    return s
 try:
-    s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
-    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-    s.bind(("::", port))
+    s = listen(socket.AF_INET6, "::")
 except OSError:
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.bind(("0.0.0.0", port))
-s.listen(16)
+    s = listen(socket.AF_INET, "0.0.0.0")
 while True:
     s.accept()[0].close()
 ' "$lport" >/dev/null 2>&1 & LISTENER_PID=$!
