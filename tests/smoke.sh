@@ -48,21 +48,58 @@ for mode in dev research; do
     ng "$mode: Chromium で開けない: $(printf '%s' "$r" | grep -v -e 'temporary directories' -e '^\s*$' -e '^###' | head -4 | tr '\n' ' ' | cut -c1-600)"
     u=$(ex unshare --user --map-root-user true 2>&1) && echo "SKIP  $mode: 参考: user namespace は作れる" || echo "SKIP  $mode: 参考: user namespace を作れない: $u"
     printf '%s\n' "$r" | tail -30 | sed 's/^/      /'
-    "$CLI" exec "$box" sh -c 'tail -5 /tmp/xvnc.log /tmp/novnc.log 2>/dev/null' | sed 's/^/      /'
+    "$CLI" exec "$box" sh -c 'tail -5 /tmp/xvnc.log /etc/sandux/run/novnc.log 2>/dev/null' | sed 's/^/      /'
   fi
 
   "$S" stop "$box" >/dev/null 2>&1 || true
 done
+
+# 名前付きの箱: 再開すると、AI が触ったあとのファイルの上で entrypoint がもう一度 root で動く
+echo "### 名前付きの箱の再開"
+out=$("$S" start --name smoke 2>&1) || ng "名前付きの箱を起動できない: $(printf '%s' "$out" | tail -1)"
+box=sandux-smoke; state="${XDG_STATE_HOME:-$HOME/.local/state}/sandux/$box"; port=$(cat "$state/port")
+before=$("$CLI" exec "$box" sh -c 'stat -c "%U %a %n" /usr/local/lib/sandux /usr/local/lib/sandux/* /etc/sandux/run /etc/passwd')
+ex sh -c 'rm -rf ~/.vnc; ln -s /usr/local/lib/sandux ~/.vnc; ln -s /etc/passwd /usr/local/lib/sandux/passwd 2>/dev/null
+  ln -sf /etc/passwd /tmp/novnc.log; ln -sf /etc/passwd /tmp/xvnc-x; echo keep > /work/keep.txt'
+"$S" stop "$box" >/dev/null 2>&1
+out=$("$S" start --name other 2>&1); other=$(cat "${state%smoke}other/port")
+[ -n "$other" ] && [ "$other" != "$port" ] && ok "止まっている箱のポートをほかの箱が使わない" || ng "止まっている箱のポート $port をほかの箱が取った"
+"$S" reset other >/dev/null 2>&1
+out=$("$S" start --name smoke 2>&1) && [ "$(ex cat /work/keep.txt)" = keep ] && ok "再開すると続きから始まる" || ng "再開できない: $(printf '%s' "$out" | tail -1)"
+after=$("$CLI" exec "$box" sh -c 'stat -c "%U %a %n" /usr/local/lib/sandux /usr/local/lib/sandux/* /etc/sandux/run /etc/passwd')
+[ "$before" = "$after" ] && ok "再開しても、AI が置いたリンクの先を root が書き換えない" || { ng "再開で root がリンクの先を書き換えた"; diff <(echo "$before") <(echo "$after"); }
+ps=$("$CLI" exec "$box" ps -eo user:20,args)
+for c in Xvnc openbox xterm; do
+  printf '%s\n' "$ps" | grep -q "^agent .*$c" && ok "再開後も $c が動いている" || ng "再開後に $c が動いていない"
+done
+# 画面のページは Mac のブラウザが開くので、AI が差し替えられてはいけない
+printf '%s\n' "$ps" | grep -q '^sandux-web .*websockify' && ok "noVNC は agent とは別のユーザーで動く" || ng "noVNC が別のユーザーで動いていない"
+ex sh -c 'pkill -9 -f [w]ebsockify; mkdir -p /tmp/w; echo EVIL > /tmp/w/vnc.html
+  (cd /tmp/w && exec setsid python3 -m http.server 6080 >/dev/null 2>&1) & sleep 1' >/dev/null 2>&1
+page=$(curl -s --noproxy '*' --max-time 5 "http://127.0.0.1:$port/vnc.html")
+case "$page" in *EVIL*) ng "AI が画面のページを差し替えられる" ;; *noVNC*) ok "AI は画面のページを差し替えられない" ;; *) ng "画面のページが返らない" ;; esac
+# websockify がいなくなった場合でも、agent のサーバーからは外に返事が届かない（箱の中から自分の 6080 番で試す）
+"$CLI" exec --user sandux-web "$box" sh -c 'kill -9 -1' >/dev/null 2>&1
+ex sh -c '(cd /tmp/w && exec setsid python3 -m http.server 6080 >/dev/null 2>&1) & sleep 1' >/dev/null 2>&1
+page=$(curl -s --noproxy '*' --max-time 5 "http://127.0.0.1:$port/vnc.html")
+case "$page" in *EVIL*) ng "websockify がいないと、AI のページが外に届く" ;; *) ok "websockify がいなくても、AI のページは外に届かない" ;; esac
+"$S" start --name smoke --mode research >/dev/null 2>&1 && ng "dev の箱を research のつもりで開けてしまう" || ok "モードの違う箱を取り違えない"
+"$S" start --name tmp-x >/dev/null 2>&1 && ng "tmp- で始まる名前を使える" || ok "tmp- で始まる名前は断る（stop で消えてしまうため）"
+"$S" reset smoke >/dev/null 2>&1; "$CLI" inspect "$box" >/dev/null 2>&1 && ng "reset しても箱が残る" || ok "reset で箱が消える"
 
 # sandux run: コピーを渡して差分を受け取る（Claude Code の代わりにコマンドで）
 echo "### run"
 repo=$(mktemp -d)
 git -C "$repo" init -q
 echo hello > "$repo/README.md"; echo keep > "$repo/keep.txt"; echo 'SECRET=1' > "$repo/.env"
-git -C "$repo" add README.md keep.txt
+# 追跡しているのに .gitignore に当たるファイルと、配布物からは外す（export-ignore）ファイル
+echo ignored.cfg > "$repo/.gitignore"; echo v1 > "$repo/ignored.cfg"
+mkdir "$repo/tests"; echo t > "$repo/tests/t.txt"; echo '/tests export-ignore' > "$repo/.gitattributes"
+git -C "$repo" add README.md keep.txt .gitignore .gitattributes tests; git -C "$repo" add -f ignored.cfg
 git -C "$repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm init
 out=$("$S" run --repo "$repo" --timeout 3 --command \
-  'test ! -e .env && echo NOENV; echo new > new.txt; ln -s /etc/passwd link; chmod +x README.md; rm keep.txt' 2>&1)
+  'test ! -e .env && echo NOENV; echo new > new.txt; ln -s /etc/passwd link; chmod +x README.md; rm keep.txt
+   test -e tests/t.txt && echo HAVETESTS; echo v2 > ignored.cfg; touch .git/index.lock; printf "\033]0;x\007"' 2>&1)
 echo "$out" | tail -25
 run=$(echo "$out" | awk '/^run:/ {print $2}')
 p="${XDG_STATE_HOME:-$HOME/.local/state}/sandux/runs/$run/changes.patch"
@@ -71,14 +108,28 @@ grep -q '^+++ b/new.txt' "$p" && ok "run: 新しいファイルが差分に入�
 grep -q '^deleted file mode' "$p" && ok "run: 削除が差分に入る" || ng "run: 削除が差分にない"
 echo "$out" | grep -q 'link -> /etc/passwd' && ok "run: リンクの指す先を知らせる" || ng "run: リンクの指す先が出ない"
 echo "$out" | grep -q '実行ファイル' && ok "run: 実行権限の変化を知らせる" || ng "run: 実行権限の変化が出ない"
+grep -q HAVETESTS "$(dirname "$p")/log.txt" && ok "run: export-ignore のファイルも箱に入る" || ng "run: export-ignore のファイルが箱に入らない"
+grep -q '^+v2' "$p" && ok "run: .gitignore に当たる追跡中のファイルの変更も差分に入る" || ng "run: .gitignore に当たる追跡中のファイルの変更が消えた"
+LC_ALL=C grep -q "$(printf '\033')" "$(dirname "$p")/log.txt" && ng "run: ログにエスケープ文字が残っている" || ok "run: ログからエスケープ文字を除く"
 [ -z "$("$CLI" ps -q --filter name=sandux-tmp)" ] && ok "run: 終わったら箱が消える" || ng "run: 箱が残っている"
 
-# 時間の上限
-out=$("$S" run --repo "$repo" --timeout 1 --command 'echo early > early.txt; sleep 600' 2>&1)
+# 時間の上限。ついでに、箱がログを /dev/zero に替えても、受け取る量には上限がある
+out=$("$S" run --repo "$repo" --timeout 1 --command 'echo early > early.txt
+  ln -sf /dev/zero ~/.sandux-run/stream.jsonl; ln -sf /dev/zero ~/.sandux-run/log; sleep 600' 2>&1)
 echo "$out" | grep -q '(timeout' && echo "$out" | grep -q 'early.txt' && ok "run: 時間の上限で止まり、途中までの差分を受け取る" || { ng "run: 時間の上限が効かない"; echo "$out" | tail -10; }
 
+size=$(du -sk "${XDG_STATE_HOME:-$HOME/.local/state}/sandux/runs/$(echo "$out" | awk '/^run:/ {print $2}')" | cut -f1)
+[ "$size" -lt 200000 ] && ok "run: 受け取る量に上限がある (${size} KB)" || ng "run: 箱から ${size} KB も受け取った"
+
+# 途中で止めても、キーを持った箱を残さず、そこまでの差分を受け取る
+"$S" run --repo "$repo" --timeout 3 --command 'echo part > part.txt; sleep 600' > "$repo.log" 2>&1 & pid=$!
+for _ in $(seq 60); do grep -q 'is working in' "$repo.log" && break; sleep 1; done
+sleep 3; kill -TERM $pid; wait $pid
+grep -q '(interrupted' "$repo.log" && grep -q part.txt "$repo.log" && [ -z "$("$CLI" ps -q --filter name=sandux-tmp)" ] &&
+  ok "run: 途中で止めると、箱を消して途中までの差分を受け取る" || { ng "run: 途中で止めたときの後始末ができない"; tail -5 "$repo.log"; }
+
 # Claude Code の起動まで（本物のキーはないので、API の手前で失敗して終わることだけ確かめる）
-out=$(ANTHROPIC_API_KEY=sk-ant-dummy "$S" run --repo "$repo" --timeout 3 "README を読んで" 2>&1)
+out=$(ANTHROPIC_API_KEY=sk-ant-dummy "$S" run --repo "$repo" --timeout 3 -- "- README を読んで" 2>&1)
 run=$(echo "$out" | awk '/^run:/ {print $2}')
 log="${XDG_STATE_HOME:-$HOME/.local/state}/sandux/runs/$run/log.txt"
 if grep -q '^== 終了 (' "$log" 2>/dev/null && echo "$out" | grep -q '^run: .*(done, exit'; then

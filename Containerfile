@@ -42,8 +42,9 @@ RUN npm install -g --no-fund --no-audit \
  && npm cache clean --force \
  && claude --version && playwright-cli --version && mise --version
 
-# AIが使う一般ユーザー（sudo なし）
+# AIが使う一般ユーザー（sudo なし）と、noVNC を動かす専用のユーザー（AI から触れないように分ける）
 RUN useradd --create-home --uid 1000 --shell /bin/bash agent \
+ && useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin sandux-web \
  && mkdir -p /work /etc/sandux/run /var/log/sandux \
  && chown agent:agent /work
 
@@ -52,6 +53,7 @@ COPY image/sandux/ /usr/local/lib/sandux/
 COPY image/agent-home/ /home/agent/
 # setuid / setgid を全部外す（su や passwd など。no_new_privs が付かない経路でも root に上がれないように）
 RUN chmod 0755 /usr/local/lib/sandux/* \
+ && /usr/local/lib/sandux/make-seccomp > /etc/sandux/no-vsock.bpf \
  && chown -R agent:agent /home/agent \
  && ln -s /usr/local/lib/sandux/nettest /usr/local/bin/sandux-nettest \
  && find / -xdev \( -perm -4000 -o -perm -2000 \) -type f -exec chmod ug-s {} + \

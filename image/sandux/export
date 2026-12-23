@@ -3,9 +3,18 @@
 # 新しく作ったファイル、消したファイル、実行権限、シンボリックリンク、バイナリも含む。
 # .git の中身（フックや設定）は差分に入らない
 #   export BASE_COMMIT   （外の bin/sandux が最初に記録したコミット）
+#
+# /work/.git は使わず、prepare が取っておいた控えと、新しいインデックスで比べる。作業中の設定や、
+# 途中で止めたときに残る index.lock のせいで差分を作れなくなるのを防ぐ
 set -euo pipefail
 base="${1:?usage: export BASE_COMMIT}"
 cd /work
-g() { git -c core.hooksPath=/dev/null -c core.fsmonitor= -c core.autocrlf=false "$@"; }
-g add -A >/dev/null 2>&1
-g diff --cached --binary --no-color --no-ext-diff --no-textconv --no-renames "$base"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export GIT_DIR="$HOME/.sandux-run/base.git" GIT_WORK_TREE=/work GIT_INDEX_FILE="$tmp/index"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+git read-tree "$base"
+# 読めないファイルなどがあっても、残りは受け取る。入らなかったものは export.err に残す（外に知らせる）
+git -c advice.addEmbeddedRepo=false add -A --ignore-errors >/dev/null 2>"$HOME/.sandux-run/export.err" || true
+git diff --cached --binary --no-color --no-ext-diff --no-textconv --no-renames \
+  --src-prefix=a/ --dst-prefix=b/ "$base"

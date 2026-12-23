@@ -2,10 +2,15 @@
 # sandux の箱の最初のプロセス（root）。
 # 1. ファイアウォールを入れる（失敗したら起動しない）
 # 2. dev モードなら許可リスト付きプロキシを起動する
-# 3. 画面のパスワードを置く
+# 3. 画面のパスワードを置き、noVNC を専用のユーザー（sandux-web）で動かす
 # 4. すべての権限を捨てて一般ユーザー agent に切り替え、デスクトップを動かす
 #    （この後、箱の中に root のプロセスは残らない）
+#
+# 名前付きの箱を再開すると、AI が触ったあとのファイルの上でもう一度 root で動く。だから
+# agent が書ける場所（/home/agent、/work、/tmp）を、ここから読んだり書いたりしてはいけない
+# （シンボリックリンクに替えられていると、root で別のファイルを書き換えてしまう）
 set -euo pipefail
+cd /
 
 log() { echo "sandux: $*" >&2; }
 
@@ -18,7 +23,7 @@ case "$mode" in research|dev) ;; *) log "unknown SANDUX_MODE '$mode' (research o
 
 install -d -m 0755 /etc/sandux/run
 install -d -m 0755 -o tinyproxy -g tinyproxy /var/log/sandux
-: > /etc/sandux/run/mode && echo "$mode" > /etc/sandux/run/mode
+echo "$mode" > /etc/sandux/run/mode
 
 # --- 1. ファイアウォール（入れられなければ止まる）
 if ! /usr/local/lib/sandux/firewall apply "$mode"; then
@@ -34,11 +39,13 @@ if [ "$mode" = dev ]; then
     grep -hv '^\s*\(#\|$\)' /etc/sandux/allowlist-dev.txt || true
     tr ', ' '\n\n' <<<"${SANDUX_ALLOW:-}"
   } | sed 's/\s//g' | grep -v '^$' | sort -u | while read -r host; do
+    # 使えるのは example.com / .example.com / *.example.com の形だけ
+    # （"*" だけなどを通すと、フィルターの正規表現が壊れてプロキシが起動しない）
+    if ! [[ $host =~ ^(\*?\.)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$ ]]; then
+      log "ignoring bad allowlist entry: $host"; continue
+    fi
     case "$host" in
-      *[!A-Za-z0-9.*-]*) log "ignoring bad allowlist entry: $host"; continue ;;
-    esac
-    case "$host" in
-      .*|\*.*) dom="${host#\*}"; dom="${dom#.}"; echo "^(.+\\.)?${dom//./\\.}\$" ;;
+      .*|\**) dom="${host#\*}"; dom="${dom#.}"; echo "^(.+\\.)?${dom//./\\.}\$" ;;
       *)       echo "^${host//./\\.}\$" ;;
     esac
   done > /etc/sandux/run/filter
@@ -48,10 +55,12 @@ if [ "$mode" = dev ]; then
   fi
   chmod 0644 /etc/sandux/run/filter /etc/sandux/run/tinyproxy.conf
   tinyproxy -c /etc/sandux/run/tinyproxy.conf
+  up=""
   for _ in $(seq 50); do
-    (exec 3<>/dev/tcp/127.0.0.1/3128) 2>/dev/null && break
+    (exec 3<>/dev/tcp/127.0.0.1/3128) 2>/dev/null && { up=1; break; }
     sleep 0.1
   done
+  [ -n "$up" ] || { log "the allowlist proxy did not start. Refusing to start."; exit 1; }
   p=http://127.0.0.1:3128
   proxy_env=(
     "HTTP_PROXY=$p" "HTTPS_PROXY=$p" "http_proxy=$p" "https_proxy=$p"
@@ -63,7 +72,7 @@ else
   log "research mode: public internet allowed, private networks blocked"
 fi
 
-# --- 3. 画面（VNC）のパスワード
+# --- 3. 画面（VNC）のパスワードと noVNC
 vnc_pw="${SANDUX_VNC_PASSWORD:-}"
 if [ -z "$vnc_pw" ]; then
   vnc_pw=$(head -c 512 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9'); vnc_pw="${vnc_pw:0:8}"
@@ -71,16 +80,31 @@ if [ -z "$vnc_pw" ]; then
   printf '%s\n' "$vnc_pw" > /etc/sandux/run/vnc-password
   chmod 0600 /etc/sandux/run/vnc-password
 fi
-install -d -m 0700 -o agent -g agent /home/agent/.vnc
-printf '%s\n' "$vnc_pw" | vncpasswd -f > /home/agent/.vnc/passwd
-chown agent:agent /home/agent/.vnc/passwd
-chmod 0600 /home/agent/.vnc/passwd
+# Xvnc（agent）が読むだけのファイル。agent からは書き換えられない場所に置く
+( umask 077; printf '%s\n' "$vnc_pw" | vncpasswd -f > /etc/sandux/run/vnc-passwd )
+chown root:agent /etc/sandux/run/vnc-passwd
+chmod 0640 /etc/sandux/run/vnc-passwd
 unset vnc_pw SANDUX_VNC_PASSWORD
 
-# --- 4. 権限を捨てて agent に切り替える
 #   ケーパビリティはすべて捨て、no_new_privs で取り戻せなくする
-exec setpriv --reuid=agent --regid=agent --init-groups \
-  --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs \
+drop=(--inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs)
+
+#   noVNC（websockify）は agent とは別のユーザーで動かす。Mac のブラウザが開くページなので、
+#   AI が止めたり、中身を差し替えたりできないようにする
+setpriv --reuid=sandux-web --regid=sandux-web --clear-groups "${drop[@]}" \
+  -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
+     /bin/bash -c 'while :; do websockify --web /usr/share/novnc 0.0.0.0:6080 127.0.0.1:5901; sleep 1; done' \
+  </dev/null >/etc/sandux/run/novnc.log 2>&1 &
+
+# --- 4. 権限を捨てて agent に切り替える
+#   vsock（VM とホストの間の通信路。nftables では塞げない）と io_uring を seccomp で止める。
+#   Docker / Podman では既定の seccomp が止めているが、Apple の container にはそれがない
+if setpriv --no-new-privs --seccomp-filter /etc/sandux/no-vsock.bpf -- /bin/true 2>/dev/null; then
+  drop+=(--seccomp-filter /etc/sandux/no-vsock.bpf)
+else
+  log "warning: this kernel does not accept the seccomp filter; vsock is not blocked"
+fi
+exec setpriv --reuid=agent --regid=agent --init-groups "${drop[@]}" \
   -- /usr/bin/env -u SANDUX_VNC_PASSWORD HOME=/home/agent USER=agent LOGNAME=agent \
      SANDUX_MODE="$mode" "${proxy_env[@]}" \
      /usr/bin/tini -s -- /usr/local/lib/sandux/session
