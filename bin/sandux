@@ -29,6 +29,7 @@ sandux — AIエージェント用の隔離された Linux の箱
       --name NAME                  名前付きの箱（止めても残り、次回は続きから）
       --mode dev|research          dev=許可リストの行き先だけ / research=Web自由
       --allow HOST[,HOST...]       dev モードの許可リストに足す（.example.com でサブドメインも）
+      --ipv6                       IPv6 で外に出ることを許す（既定では止める。IPv4 のない環境向け）
       --cpus N  --memory SIZE      上限（既定 4 / 6G）
   sandux view [BOX]                画面（noVNC）の URL とパスワードを出し、ブラウザで開く
   sandux shell [BOX]               箱の端末（tmux）に入る
@@ -40,6 +41,8 @@ sandux — AIエージェント用の隔離された Linux の箱
                                    コミット済みの作業フォルダのコピーを新しい箱に渡し、Claude Code に作業させ、
                                    差分だけを受け取る（箱は終わったら消える）
       --mode dev|research          既定は dev
+      --allow HOST[,HOST...]  --ipv6
+                                   start と同じ
       --timeout MIN                時間の上限（分、既定 60）。届いたら箱ごと止める
       --budget USD                 費用の上限（既定 5）。0 で上限なし
       --permission-mode MODE       Claude Code の許可の扱い（既定 auto）
@@ -209,7 +212,9 @@ random_pw() {  # パイプの途中で閉じると pipefail で落ちるので�
 
 # Mac / ホスト自身のアドレスと、そのネットワークの範囲（「アドレス/長さ」の形）。箱から届かないように
 # 塞ぐ（ループバックとリンクローカルは常に塞いでいる）。範囲ごと塞ぐのは、家庭内LANの機器が IPv6 では
-# グローバルアドレスを持つため。広すぎる範囲（IPv4 で /16、IPv6 で /48 より広い）はアドレスだけにする
+# グローバルアドレスを持つため。IPv6 はいつも /48 にする。家庭や会社の回線には /48〜/64 がまとめて割り当てられ、
+# 中がいくつかの /64 に分かれている（来客用 Wi-Fi、2台目のルーターなど）と、Mac の /64 だけでは足りない。
+# IPv4 で /16 より広い範囲は、インターネットまで塞いでしまうのでアドレスだけにする
 host_nets() {
   {
     if command -v ifconfig >/dev/null 2>&1; then
@@ -231,20 +236,24 @@ host_nets() {
     fi
   } | sed 's/%[^/]*//' | awk -F/ '
       $1 == "" || $1 ~ /^127\./ || $1 == "::1" || $1 ~ /^fe80:/ { next }
-      { v6 = index($1, ":"); len = $2 == "" ? 999 : $2 + 0
-        if (len < (v6 ? 48 : 16) || len > (v6 ? 128 : 32)) len = v6 ? 128 : 32
+      index($1, ":") { print $1 "/48"; next }
+      { len = $2 == "" ? 32 : $2 + 0; if (len < 16 || len > 32) len = 32
         print $1 "/" len }' | sort -u | tr '\n' ' '
 }
 host_addrs() { host_nets | tr ' ' '\n' | sed 's,/.*,,' | sort -u | tr '\n' ' '; }
 
 # 動いている箱の「塞ぐアドレス」を、いまのネットワークに合わせる。Mac が別のネットワークに移ると、
 # 箱を作ったときのアドレスのままでは、Mac や家庭内LANの新しい IPv6 アドレスに届いてしまう
+#   sync_host_nets 箱 [add]   add なら、これまでに塞いだ範囲も残す（Wi-Fi が一瞬切れたときに外さないように）
 sync_host_nets() {
   local box="$1" sdir now; sdir="$(state "$box")"
   now="$(host_nets)"
   if [ ! -f "$sdir/host-nets" ]; then
     info "warning: $box was made by an older sandux and lacks later security fixes. Save your work, then: sandux reset ${box#"$PREFIX"}"
     return
+  fi
+  if [ "${2:-}" = add ]; then
+    now="$(printf '%s %s' "$now" "$(cat "$sdir/host-nets")" | tr ' ' '\n' | grep . | sort -u | tr '\n' ' ')"
   fi
   [ "$now" != "$(cat "$sdir/host-nets")" ] || return 0
   # 再開した直後は、箱の中のファイアウォールがまだ入っていないことがある
@@ -256,6 +265,21 @@ sync_host_nets() {
   done
   "$CLI" stop "$box" >/dev/null 2>&1 || true
   die "this machine's network has changed and $box could not be updated to block it; stopped $box"
+}
+
+# 箱が動いている間、裏で10秒ごとにこの機械のネットワークを見て、変わったら塞ぐアドレスを合わせ直す
+# （別の Wi-Fi に移ったときなど）。箱が止まるか消えると終わる。同じ箱で新しく始めたら、前のものは終わる
+follow_network() {
+  local box="$1" sdir me; sdir="$(state "$box")"
+  [ -f "$sdir/host-nets" ] || return 0
+  me="$(random_pw 12)"
+  echo "$me" > "$sdir/follow"
+  (
+    trap '' HUP INT      # 端末を閉じたり、run を Ctrl-C で止めたりしても続ける
+    while sleep 10 && [ "$(cat "$sdir/follow" 2>/dev/null)" = "$me" ] && ctr_running "$box"; do
+      sync_host_nets "$box" add
+    done
+  ) </dev/null >"$sdir/follow.log" 2>&1 &
 }
 
 pick_box() {  # 引数の箱、なければ動いている唯一の箱
@@ -293,7 +317,7 @@ cmd_build() {
 }
 
 cmd_start() {
-  local name="" mode="" allow="" cpus="" memory="" internal=""
+  local name="" mode="" allow="" cpus="" memory="" ipv6="" internal=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --name|--mode|--allow|--cpus|--memory) [ $# -ge 2 ] || die "$1 needs a value" ;;
@@ -304,6 +328,7 @@ cmd_start() {
       --allow)  allow="$2"; shift 2 ;;
       --cpus)   cpus="$2"; shift 2 ;;
       --memory) memory="$2"; shift 2 ;;
+      --ipv6)   ipv6=1; shift ;;
       --internal) internal=1; shift ;;     # test-net が使う
       *) die "unknown option for start: $1" ;;
     esac
@@ -325,8 +350,8 @@ cmd_start() {
       local cur; cur="$(cat "$sdir/mode" 2>/dev/null || echo '?')"
       [ -z "$mode" ] || [ "$mode" = "$cur" ] ||
         die "$box was made in $cur mode, not $mode. Use another --name, or: sandux reset $name"
-      [ -z "$allow$cpus$memory" ] ||
-        info "note: --allow / --cpus / --memory do not change an existing box (sandux reset $name to remake it)"
+      [ -z "$allow$cpus$memory$ipv6" ] ||
+        info "note: --allow / --cpus / --memory / --ipv6 do not change an existing box (sandux reset $name to remake it)"
       if ctr_running "$box"; then
         info "$box is already running"
         sync_host_nets "$box"
@@ -337,6 +362,7 @@ cmd_start() {
         sync_host_nets "$box"
         wait_ready "$box" "$(cat "$sdir/port" 2>/dev/null)" || die "$box stopped during startup (see the log above)"
       fi
+      follow_network "$box"
       cmd_view "$box"; return
     fi
   else
@@ -362,6 +388,7 @@ cmd_start() {
               --env "SANDUX_MODE=$mode"
               --env "SANDUX_HOST_ADDRS=$nets")
   [ -n "$allow" ] && args+=(--env "SANDUX_ALLOW=$allow")
+  [ -n "$ipv6" ] && args+=(--env SANDUX_IPV6=1)
   if [ "$mode" = dev ]; then
     # 箱の中のどのプロセスにも（後から exec したものにも）プロキシを使わせる
     local p=http://127.0.0.1:3128 v
@@ -409,6 +436,7 @@ cmd_start() {
     die "$box did not start (see the messages above)"
   fi
   prune_state
+  follow_network "$box"
   cmd_view "$box"
 }
 
@@ -552,6 +580,19 @@ while True:
     remove_box "$box"
     SANDUX_NO_OPEN=1 cmd_start --internal --name "nettest-$m" --mode "$m" >/dev/null
     ctr_exec "$box" /usr/local/lib/sandux/nettest "${hosts[@]}" || rc=1
+    # IPv6 のない回線では実際に試せないので、ルールが入っていることだけでも確かめる
+    if grep -q 'meta nfproto ipv6 .*reject' <<<"$("$CLI" exec --user root "$box" nft list chain inet sandux output 2>&1)"; then
+      echo "OK    IPv6 で外へ出さないルールが入っている"
+    else echo "NG    IPv6 で外へ出さないルールが入っていない"; rc=1; fi
+    # 別の Wi-Fi などに移ったとき、動いている箱の「塞ぐアドレス」を入れ替えられるか（follow_network が使う）。
+    # Mac 側のアドレスの代わりに、いま届いている 1.1.1.1 を足して、届かなくなることで確かめる
+    if [ "$m" = research ]; then
+      if "$CLI" exec --user root "$box" /usr/local/lib/sandux/firewall hosts "$(host_nets)1.1.1.1/32" &&
+         ! limited 10 ctr_exec "$box" timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null &&
+         limited 10 ctr_exec "$box" timeout 5 bash -c 'exec 3<>/dev/tcp/8.8.8.8/443' 2>/dev/null; then
+        echo "OK    動いている箱の、塞ぐアドレスを入れ替えられる"
+      else echo "NG    動いている箱の、塞ぐアドレスを入れ替えられない"; rc=1; fi
+    fi
     remove_box "$box" || rc=1
   done
 
@@ -602,7 +643,7 @@ cleanup_run() {
 }
 
 cmd_run() {
-  local mode=dev allow="" timeout=60 budget=5 pmode=auto command="" repo="." task=""
+  local mode=dev allow="" ipv6="" timeout=60 budget=5 pmode=auto command="" repo="." task=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --mode|--allow|--timeout|--budget|--permission-mode|--command|--repo) [ $# -ge 2 ] || die "$1 needs a value" ;;
@@ -615,6 +656,7 @@ cmd_run() {
       --permission-mode) pmode="$2"; shift 2 ;;
       --command) command="$2"; shift 2 ;;
       --repo)    repo="$2"; shift 2 ;;
+      --ipv6)    ipv6=1; shift ;;
       --keep)    RUN_KEEP=1; shift ;;
       --) shift; task="$*"; break ;;
       -*) die "unknown option for run: $1" ;;
@@ -656,6 +698,7 @@ cmd_run() {
   trap 'exit 130' INT TERM HUP
   local sargs=(--mode "$mode")
   [ -n "$allow" ] && sargs+=(--allow "$allow")
+  [ -n "$ipv6" ] && sargs+=(--ipv6)
   cmd_start "${sargs[@]}"
   local box="$LAST_BOX"
   echo "$box" > "$rdir/box"

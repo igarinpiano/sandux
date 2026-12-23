@@ -32,6 +32,10 @@ if ! /usr/local/lib/sandux/firewall apply "$mode"; then
   exit 1
 fi
 
+# IPv6 を塞いでいるときは、名前を引いたときに IPv4 を先に使わせる（IPv6 を試して待つ時間をなくす）
+if [ "${SANDUX_IPV6:-}" = 1 ]; then echo on > /etc/sandux/run/ipv6
+else echo off > /etc/sandux/run/ipv6; echo 'precedence ::ffff:0:0/96  100' > /etc/gai.conf; fi
+
 # --- 2. dev モード: 許可リスト付きプロキシ
 proxy_env=()
 if [ "$mode" = dev ]; then
