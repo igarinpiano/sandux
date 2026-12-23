@@ -87,6 +87,18 @@ case "$page" in *EVIL*) ng "websockify がいないと、AI のページが外�
 "$S" start --name tmp-x >/dev/null 2>&1 && ng "tmp- で始まる名前を使える" || ok "tmp- で始まる名前は断る（stop で消えてしまうため）"
 "$S" reset smoke >/dev/null 2>&1; "$CLI" inspect "$box" >/dev/null 2>&1 && ng "reset しても箱が残る" || ok "reset で箱が消える"
 
+# test-net を止めた直後にもう一度実行できるか（前回の接続の後始末が、待ち受けのポートに残っている）
+echo "### test-net の再実行"
+log=$(mktemp)
+for _ in 1 2; do
+  "$S" test-net > "$log" 2>&1 & pid=$!
+  for _ in $(seq 60); do grep -q '^### 2/3' "$log" && break; kill -0 $pid 2>/dev/null || break; sleep 0.5; done
+  kill -TERM $pid 2>/dev/null; wait $pid
+done
+grep -q '^### 2/3' "$log" && ok "test-net を続けて実行できる" || ng "test-net を続けて実行できない: $(tail -1 "$log")"
+[ -z "$("$CLI" ps -aq --filter name=sandux-nettest)" ] && ok "test-net を途中で止めても箱が残らない" || ng "test-net を途中で止めると箱が残る"
+rm -f "$log"
+
 # sandux run: コピーを渡して差分を受け取る（Claude Code の代わりにコマンドで）
 echo "### run"
 repo=$(mktemp -d)
