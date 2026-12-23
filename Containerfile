@@ -73,7 +73,8 @@ COPY image/agent-home/ /home/agent/
 # noVNC の画面に、コピーと貼り付けのキーを足す
 COPY image/novnc/ /usr/share/novnc/app/
 RUN sed -i 's#^</head>#    <script type="module" src="app/sandux-clipboard.js"></script>\n</head>#' /usr/share/novnc/vnc.html \
- && grep -q sandux-clipboard.js /usr/share/novnc/vnc.html
+ && sed -i '/^<head>/r /usr/share/novnc/app/recover.html' /usr/share/novnc/vnc.html \
+ && grep -q sandux-clipboard.js /usr/share/novnc/vnc.html && grep -q sandux-reloads /usr/share/novnc/vnc.html
 # setuid / setgid を全部外す（su や passwd など。no_new_privs が付かない経路でも root に上がれないように）
 RUN chmod 0755 /usr/local/lib/sandux/* \
  && /usr/local/lib/sandux/make-seccomp > /etc/sandux/no-vsock.bpf \

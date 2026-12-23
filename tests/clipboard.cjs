@@ -14,6 +14,37 @@ const cli = process.env.SANDUX_BACKEND || 'docker';
 const sh = (c) => execSync(`${cli} exec --user agent ${box} ${c}`).toString();
 const last = () => sh('tmux capture-pane -p -t main').trimEnd().split('\n').pop();
 let bad = 0;
+// 画面につながらなかったときに理由が分かるように、ブラウザで起きたことを控えておき、失敗したら出す
+let page;
+const seen = [],
+  t0 = Date.now();
+const note = (s) => seen.push(`      ${Date.now() - t0}ms ${s}`);
+const watch = (p) => {
+  page = p;
+  p.on('console', (m) => note(`console ${m.type()}: ${m.text()}`));
+  p.on('pageerror', (e) => note(`error: ${e.message}`));
+  p.on('requestfailed', (r) => note(`request failed: ${r.url()} ${r.failure()?.errorText}`));
+  p.on('response', (r) => r.status() >= 400 && note(`http ${r.status()}: ${r.url()}`));
+  p.on('websocket', (w) => {
+    note('websocket open');
+    w.on('close', () => note('websocket close'));
+    w.on('socketerror', (e) => note(`websocket error: ${e}`));
+  });
+};
+const explain = async () => {
+  const state = await page
+    ?.evaluate(() => [document.documentElement.className, document.getElementById('noVNC_status')?.textContent.trim()])
+    .catch((e) => e.message);
+  note(`page: ${JSON.stringify(state)}`);
+  const selected = await page?.evaluate(() => document.getElementById('noVNC_clipboard_text')?.value).catch(() => '');
+  note(`selected in the box: ${JSON.stringify(selected)}`);
+  console.log(seen.join('\n'));
+  for (const f of ['/etc/sandux/run/novnc.log', '/tmp/xvnc.log'])
+    try {
+      const log = execSync(`${cli} exec --user root ${box} tail -n 25 ${f}`).toString();
+      console.log(log.replace(/^/gm, `      ${f.split('/').pop()}: `));
+    } catch {}
+};
 const t = (n, ok, d) => {
   console.log((ok ? 'OK    ' : 'NG    ') + mode + ': ' + n + (ok ? '' : ' : ' + JSON.stringify(d)));
   if (!ok) bad = 1;
@@ -26,12 +57,17 @@ const t = (n, ok, d) => {
   });
   if (mac) await c.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' }));
   const p = await c.newPage();
+  watch(p);
   const err = [];
   p.on('pageerror', (e) => err.push(e.message));
+  // 読み込みの途中で通信が切れても（箱の起動直後に、Chrome がネットワークの変化と見なして切ることがある）、画面が出る
+  let cut = 0;
+  await p.route('**/core/rfb.js', (r) => (cut++ ? r.continue() : r.abort('internetdisconnected')));
   await p.goto(url);
   await p.fill('#noVNC_password_input', pw);
   await p.keyboard.press('Enter');
   await p.waitForTimeout(3000);
+  t('読み込みが途中で切れても、読み直して画面が出る', cut === 2, cut);
   const cv = await p.locator('canvas').first().boundingBox();
   const X = (x) => cv.x + (x * cv.width) / 1600,
     Y = (y) => cv.y + (y * cv.height) / 900;
@@ -105,12 +141,16 @@ const t = (n, ok, d) => {
   await p.waitForTimeout(400);
   t('Ctrl+C は、これまでどおり箱に届く', /\$\s*$/.test(last()), last());
   sh(
-    'sh -c "printf %s \\"<body style=margin:0><textarea id=a style=width:900px;height:400px autofocus></textarea>\\" > /tmp/t.html"',
+    'sh -c "printf %s \\"<title>SANDUX-TEST</title><body style=margin:0><textarea id=a style=width:900px;height:400px autofocus></textarea>\\" > /tmp/t.html"',
   );
   execSync(
     `${cli} exec -d --user agent ${box} chromium --no-first-run --user-data-dir=/tmp/cprof --window-position=600,0 --window-size=1000,800 file:///tmp/t.html`,
   );
-  await p.waitForTimeout(7000);
+  // 窓が出てから操作する（出るまでの時間は、機械の混み具合で変わる）
+  const windows = () => sh(`sh -c "DISPLAY=:1 xwininfo -root -tree"`);
+  for (let i = 0; i < 60 && !windows().includes('SANDUX-TEST'); i++) await p.waitForTimeout(500);
+  note(`windows:\n${windows().replace(/^/gm, '        ')}`);
+  await p.waitForTimeout(3000);
   await p.mouse.click(X(900), Y(300));
   await p.waitForTimeout(500);
   const s2 = 'chromium-貼り付け';
@@ -124,9 +164,11 @@ const t = (n, ok, d) => {
   await C();
   t('箱の Chromium でも、貼り付けとコピーができる', (await getClip()) === s2 + 'Z', await getClip());
   t('画面のエラーがない', err.length === 0, err);
+  if (bad) await explain();
   await b.close();
   process.exit(bad);
-})().catch((e) => {
-  console.log('NG    ' + e.message);
+})().catch(async (e) => {
+  console.log(`NG    ${mode}: ${e.message}`);
+  await explain();
   process.exit(1);
 });

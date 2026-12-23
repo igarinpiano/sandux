@@ -153,6 +153,13 @@ echo "$out" | grep -q '(timeout' && echo "$out" | grep -q 'early.txt' && ok "run
 size=$(du -sk "${XDG_STATE_HOME:-$HOME/.local/state}/sandux/runs/$(echo "$out" | awk '/^run:/ {print $2}')" | cut -f1)
 [ "$size" -lt 200000 ] && ok "run: 受け取る量に上限がある (${size} KB)" || ng "run: 箱から ${size} KB も受け取った"
 
+# 出力先が先に終わっても（| tee を付けて Ctrl-C で止めたときなど）、箱を残さず、差分を受け取る
+"$S" run --repo "$repo" --timeout 3 --command 'echo piped > piped.txt; sleep 600' > >(sed '/Watch it with/q' >/dev/null) 2>&1 & pid=$!
+for _ in $(seq 60); do p=$(ls -d "${XDG_STATE_HOME:-$HOME/.local/state}"/sandux/runs/*/ | tail -1); grep -qx running "$p/status" && break; sleep 1; done
+sleep 3; kill -TERM $pid; wait $pid
+[ -z "$("$CLI" ps -q --filter name=sandux-tmp)" ] && grep -qs '^+piped' "$p/changes.patch" &&
+  ok "run: 出力先が先に終わっても、箱を消して差分を受け取る" || { ng "run: 出力先が先に終わると、箱が残るか差分がない"; "$CLI" ps -q --filter name=sandux-tmp | xargs -r "$CLI" rm -f >/dev/null; }
+
 # 途中で止めても、キーを持った箱を残さず、そこまでの差分を受け取る
 "$S" run --repo "$repo" --timeout 3 --command 'echo part > part.txt; sleep 600' > "$repo.log" 2>&1 & pid=$!
 for _ in $(seq 60); do grep -q 'is working in' "$repo.log" && break; sleep 1; done

@@ -1,0 +1,24 @@
+    <script>
+        // 読み込みの途中でネットワークが変わると（箱を起動した直後や、Wi-Fi の切り替え）、Chrome は通信を打ち切り、
+        // 部品が欠けたまま画面が止まる。欠けたら読み直す。部品と一緒に欠けないよう、ページに直に書いておく
+        (() => {
+            const key = 'sandux-reloads';
+            let count = 0, done = false;
+            try { count = Number(sessionStorage.getItem(key)) || 0; } catch { /* 使えなくてもよい */ }
+            const save = (n) => { try { sessionStorage.setItem(key, n); return true; } catch { return false; } };
+            const retry = () => {
+                if (done || count >= 5 || !save(count + 1)) return;      // 続けて失敗するなら、読み直しをやめる
+                done = true;
+                // 見た目の部品が欠けると、隠れているはずのパスワード欄が出る。壊れた画面に入力させない
+                document.documentElement.style.visibility = 'hidden';
+                setTimeout(() => location.reload(), 500 * (count + 1));
+            };
+            addEventListener('error', (e) => {
+                if (e.target instanceof HTMLScriptElement || e.target?.rel === 'stylesheet') retry();
+            }, true);
+            addEventListener('load', () => setTimeout(() => {
+                if (document.documentElement.classList.contains('noVNC_loading')) retry();
+                else if (!done) save(0);
+            }, 3000));
+        })();
+    </script>
