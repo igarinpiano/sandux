@@ -1,9 +1,10 @@
 name: mac-browser
-# Mac の本物の Safari と Chrome で、画面のコピーと貼り付けのキーを試す
+# Mac の本物の Safari と Chrome で、画面のコピーと貼り付けのキーを試す。
+# 非公開のリポジトリでは Mac の実行時間が割高（Linux の約10倍）なので、画面まわりを変えた PR と、手で動かしたときだけ
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/wonderful-planck-09k8kv]   # 一時的: 調査のため
+  pull_request:
+    paths: ["image/novnc/**", "image/sandux/novnc", "tests/mac/**", ".github/workflows/mac-browser.yml"]
 
 permissions:
   contents: read
@@ -17,7 +18,7 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           git init -q --object-format=sha256 .
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
