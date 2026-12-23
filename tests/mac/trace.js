@@ -11,3 +11,11 @@ for (const t of ['keydown', 'keyup', 'beforecopy', 'copy', 'beforepaste', 'paste
 window.addEventListener('error', (e) => send(`error ${e.message || e.target?.src}`), true);
 send(`start platform=${navigator.platform} touch=${navigator.maxTouchPoints} ua=${navigator.userAgent}`);
 setInterval(() => { const s = document.getElementById('noVNC_status'); const v = (s?.className.includes('noVNC_open') ? s.textContent : '') + '|' + document.getElementById('noVNC_clipboard_text')?.value; if (v !== window.lastV) send('status ' + (window.lastV = v)); }, 200);
+window.addEventListener('DOMContentLoaded', () => send(`page clipboard-keys=${!!document.querySelector('script[src*=sandux-clipboard]')} url=${location.search}`));
+// パスワード欄が出たら、画面の上での位置を知らせる（本物のマウスでクリックするため）
+const wait = setInterval(() => {
+  const r = document.getElementById('noVNC_password_input')?.getBoundingClientRect();
+  if (!r?.width) return;
+  clearInterval(wait);
+  setTimeout(() => { const q = document.getElementById('noVNC_password_input').getBoundingClientRect(); send(`input ${Math.round(screenX + (outerWidth - innerWidth) / 2 + q.x + q.width / 3)} ${Math.round(screenY + outerHeight - innerHeight + q.y + q.height / 2)}`); }, 800);
+}, 200);

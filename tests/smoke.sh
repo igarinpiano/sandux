@@ -43,6 +43,8 @@ for mode in dev research; do
   ex sh -c '"$BROWSER" https://claude.com/x' >/dev/null 2>&1 && ng "$mode: Claude のログインを箱のブラウザで開いてしまう" || ok "$mode: Claude のログインを箱のブラウザで開かない"
   curl -fs --noproxy '*' "http://127.0.0.1:$port/app/sandux-clipboard.js" | grep -q clipboardPasteFrom && ok "$mode: 画面にコピーと貼り付けのキーがある" || ng "$mode: 画面にコピーと貼り付けのキーがない"
 
+  curl -fsI --noproxy '*' "http://127.0.0.1:$port/vnc.html" | grep -qi '^cache-control: no-store' && ok "$mode: 画面のページをブラウザに覚えさせない" || ng "$mode: 画面のページをブラウザが覚えてしまう（更新しても古い画面が出る）"
+
   v=$(ex claude --version 2>&1) && ok "$mode: Claude Code $v" || ng "$mode: claude が動かない: $v"
   v=$(ex playwright-cli --version 2>&1) && ok "$mode: playwright-cli $v" || ng "$mode: playwright-cli が動かない: $v"
   v=$(ex mise --version 2>&1) && ok "$mode: mise $v" || ng "$mode: mise が動かない: $v"
@@ -86,8 +88,8 @@ for c in Xvnc openbox xterm; do
   printf '%s\n' "$ps" | grep -q "^agent .*$c" && ok "再開後も $c が動いている" || ng "再開後に $c が動いていない"
 done
 # 画面のページは Mac のブラウザが開くので、AI が差し替えられてはいけない
-printf '%s\n' "$ps" | grep -q '^sandux-web .*websockify' && ok "noVNC は agent とは別のユーザーで動く" || ng "noVNC が別のユーザーで動いていない"
-ex sh -c 'pkill -9 -f [w]ebsockify; mkdir -p /tmp/w; echo EVIL > /tmp/w/vnc.html
+printf '%s\n' "$ps" | grep -q '^sandux-web .*sandux/novnc' && ok "noVNC は agent とは別のユーザーで動く" || ng "noVNC が別のユーザーで動いていない"
+ex sh -c 'pkill -9 -f [s]andux/novnc; mkdir -p /tmp/w; echo EVIL > /tmp/w/vnc.html
   (cd /tmp/w && exec setsid python3 -m http.server 6080 >/dev/null 2>&1) & sleep 1' >/dev/null 2>&1
 page=$(curl -s --noproxy '*' --max-time 5 "http://127.0.0.1:$port/vnc.html")
 case "$page" in *EVIL*) ng "AI が画面のページを差し替えられる" ;; *noVNC*) ok "AI は画面のページを差し替えられない" ;; *) ng "画面のページが返らない" ;; esac

@@ -1,11 +1,11 @@
 // Mac の本物のブラウザで、画面のコピーと貼り付けのキーを試すための、偽の画面サーバー（箱の代わり）。
-//   node server.cjs noVNCの置き場 ポート
+//   node server.cjs noVNCの置き場 ポート [Cache-Control の値]
 // つながったら「箱で選んだ文字」として HELLO-FROM-BOX を送り、届いたキーと貼り付けを標準出力に書く
 const http = require('http'),
   fs = require('fs'),
   path = require('path'),
   crypto = require('crypto');
-const [, , root, port] = process.argv;
+const [, , root, port, cache] = process.argv;
 const t0 = Date.now();
 const log = (s) => console.log(`${String(Date.now() - t0).padStart(6)} ${s}`);
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
@@ -17,7 +17,10 @@ const srv = http.createServer((q, r) => {
   }
   const f = path.join(root, decodeURIComponent(new URL(q.url, 'http://x').pathname));
   if (!f.startsWith(path.resolve(root)) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return r.writeHead(404).end();
-  r.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream' });
+  // 日付は、Debian の noVNC と同じ古いものにする（ブラウザが「当分変わらない」と判断する）
+  const h = { 'Content-Type': types[path.extname(f)] || 'application/octet-stream', 'Last-Modified': 'Wed, 12 Mar 2025 19:25:30 GMT' };
+  if (cache) h['Cache-Control'] = cache;
+  r.writeHead(200, h);
   fs.createReadStream(f).pipe(r);
 });
 srv.on('upgrade', (q, s) => {

@@ -509,7 +509,8 @@ cmd_view() {
   local sdir; sdir="$(state "$box")"
   [ -f "$sdir/port" ] || die "no state for $box (was it started with this sandux?)"
   local url
-  url="http://127.0.0.1:$(cat "$sdir/port")/vnc.html?autoconnect=1&resize=scale"
+  # t=: 前の版の sandux で開いた画面をブラウザが覚えていても、それを出さないように、毎回違うアドレスにする
+  url="http://127.0.0.1:$(cat "$sdir/port")/vnc.html?autoconnect=1&resize=scale&t=$(date +%s)"
   echo "box:      $box  (mode $(cat "$sdir/mode"))"
   echo "screen:   $url"
   echo "password: $(cat "$sdir/vnc-password")"
