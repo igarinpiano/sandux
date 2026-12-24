@@ -2,6 +2,7 @@
   This is a sandux box (user: agent, no sudo)
 
   claude                     start Claude Code
+                             (it can use the browser and this desktop; just ask)
   playwright-cli open URL    open the browser (Chromium), on the right
   sandux-nettest             test from inside that traffic is blocked
   cat /etc/sandux/run/mode   the current mode (dev / research)

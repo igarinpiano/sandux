@@ -87,6 +87,7 @@ for mode in dev research; do
   # Even with a fake key, what Claude Code prints at startup includes the skills it can use
   v=$(ex env -u CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY=sk-ant-dummy timeout 40 claude -p hi --output-format stream-json --verbose 2>&1 </dev/null) || true
   printf '%s\n' "$v" | has '"skills":\[[^]]*"playwright-cli"' && ok "$mode: Claude Code knows how to use the browser" || ng "$mode: Claude Code does not have the playwright-cli skill: $(printf '%s' "$v" | head -c 300)"
+  printf '%s\n' "$v" | has '"name":"desktop","status":"connected"' && ok "$mode: Claude Code can use the desktop" || ng "$mode: Claude Code does not have the desktop tools: $(printf '%s' "$v" | grep -o '"mcp_servers":[^]]*' | head -c 300)"
   v=$(ex mise --version 2>&1) && ok "$mode: mise $v" || ng "$mode: mise does not work: $v"
 
   v=$(ex gh --version 2>&1) && ok "$mode: $(printf '%s' "$v" | head -1)" || ng "$mode: gh does not work: $v"
@@ -114,6 +115,10 @@ for mode in dev research; do
     t=$(ex timeout 60 playwright-cli eval "document.title" 2>&1 | tail -3)
     echo "      title: $t"
     ex timeout 30 playwright-cli close >/dev/null 2>&1 || true
+    if [ "$mode" = dev ]; then      # the tools with which Claude Code uses the desktop
+      out=$(timeout 120 "$here/tests/desktop.py" "$CLI" "$box" 2>&1); printf '%s\n' "$out"
+      printf '%s\n' "$out" | has '^== NG: 0$' || ng "$mode: the desktop tools do not work (see above)"
+    fi
   else
     ng "$mode: Chromium cannot open it: $(printf '%s' "$r" | grep -v -e 'temporary directories' -e '^\s*$' -e '^###' | head -4 | tr '\n' ' ' | cut -c1-600)"
     u=$(ex unshare --user --map-root-user true 2>&1) && echo "SKIP  $mode: for reference: user namespaces can be made" || echo "SKIP  $mode: for reference: user namespaces cannot be made: $u"
