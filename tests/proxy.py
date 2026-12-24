@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests of the allowlist proxy (image/sandux/proxy) on its own. Needs only python3 and openssl; takes seconds.
+"""Tests of the allowlist proxy (image/sandux/proxy), and of the script that keeps the allowlist (image/sandux/allowlist),
+on their own. Needs only python3, bash and openssl; takes seconds.
 
 A made-up upstream proxy stands in for the internet: it records what arrives, and answers with a real TLS server.
 """
@@ -95,7 +96,8 @@ async def tls(port, name, context, size=0):
 
 
 async def main():
-    tmp = pathlib.Path(tempfile.mkdtemp(prefix="sandux-proxy-"))
+    folder = tempfile.TemporaryDirectory(prefix="sandux-proxy-")
+    tmp = pathlib.Path(folder.name)
     subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
                     "-keyout", tmp / "key", "-out", tmp / "crt", "-days", "2", "-subj", "/CN=allowed.example",
                     "-addext", "subjectAltName=DNS:allowed.example,DNS:a.sub.example"], check=True, capture_output=True)
@@ -205,8 +207,46 @@ async def main():
                 check(False, f"a greeting cut at {n} is refused")
         except parts["Refused"]:
             pass
+    keep_list(tmp, parts["allowed"], parts["load"])
     print(f"== NG: {fails}")
     return fails
+
+
+def keep_list(tmp, allowed, load):
+    """The script that keeps the allowlist, with its folders changed"""
+    tmp = tmp / "list"
+    for d in ("run", "log"):
+        (tmp / d).mkdir(parents=True)
+    (tmp / "allowlist-dev.txt").write_text("# comment\ngithub.com\n.example.net\n\n")
+    script = (PROXY.parent / "allowlist").read_text().replace("/etc/sandux", str(tmp)).replace("/var/log/sandux", str(tmp / "log"))
+    (tmp / "allowlist").write_text(script)
+
+    def run(*args, given=""):
+        r = subprocess.run(["bash", tmp / "allowlist", *args], capture_output=True, text=True, env={"PATH": os.environ["PATH"], "SANDUX_ALLOW": given}, check=False)
+        return r.returncode, r.stdout, r.stderr
+
+    entries = lambda: load(tmp / "run/allowlist")
+    run("make", given="Given.example, *.sub.example,b*d,https://x/")
+    check(entries() == {"github.com", ".example.net", "given.example", ".sub.example"}, "the list is made from what comes with sandux and what was given", entries())
+    run("add", "new.example", "new.example")
+    run("make", given="Given.example")
+    check("new.example" in entries(), "what was added is still there when the box starts again", entries())
+    run("remove", "given.example")
+    run("make", given="Given.example")
+    check("given.example" not in entries(), "what was given at the start can be taken back for good", entries())
+    code, _, err = run("remove", "new.example", "github.com")
+    check(code == 1 and "github.com was not added" in err and "new.example" in entries(), "what comes with sandux cannot be taken back", err)
+    check(run("added")[1] == ".sub.example\nnew.example\n", "it lists what was added", run("added")[1])
+    check(run("blocked")[:2] == (0, ""), "nothing was blocked yet, and that is no failure", run("blocked"))
+    hosts = ["no.example", "github.com", "a.github.com", "example.net", "a.b.example.net", "xexample.net", "sub.example"]
+    (tmp / "log/proxy.log.1").write_text("2026-01-01 00:00:01,000 DENY 'no.example': not on the allowlist\n")
+    (tmp / "log/proxy.log").write_text("".join(f"2026-01-02 00:00:0{i},000 DENY {h!r}: not on the allowlist\n" for i, h in enumerate(hosts)) +
+        "2026-01-02 00:00:09,000 OK github.com\n2026-01-03 00:00:00,000 DENY github.com: the TLS greeting names 'a: b'\n"
+        "2026-01-04 00:00:00,000 DENY 'a\\x1b[2J.example': not on the allowlist\n2026-01-04 00:00:00,000 DENY '$(x).example': not on the allowlist\n")
+    rows = [line.split("\t") for line in run("blocked")[1].splitlines()]
+    check([r[2] for r in rows if not r[3]] == [h for h in reversed(hosts) if not allowed(h, entries())], "blocked lists what the proxy still refuses, latest first", rows)
+    check(rows[-1] == ["2", "2026-01-02 00:00:00", "no.example", ""], "with how often and when, the older log included", rows[-1])
+    check(rows[0][2:] == ["github.com", "the TLS greeting names 'a: b'"], "and other reasons", rows[0])
 
 
 sys.exit(1 if asyncio.run(main()) else 0)

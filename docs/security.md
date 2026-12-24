@@ -24,7 +24,7 @@
 | IPv6 | 外へ出さない（`--ipv6` で許可） | 同じ |
 | 受信 | noVNC の 6080 番だけ | 同じ |
 
-許可リストは [`image/etc/allowlist-dev.txt`](../image/etc/allowlist-dev.txt)。GitHub とパッケージの配布元に加えて、言語の配布元と、よく使われる公式文書のサイトが入っています。起動時に足すには `--allow example.com,.example.org`（先頭の `.` でサブドメインも許可）。許可した行き先へはデータも送れます。許可リストは安全にするものではなく、被害の範囲を狭めるものです。
+許可リストは [`image/etc/allowlist-dev.txt`](../image/etc/allowlist-dev.txt)。GitHub とパッケージの配布元に加えて、言語の配布元と、よく使われる公式文書のサイトが入っています。足すには、起動時に `--allow example.com,.example.org`（先頭の `.` でサブドメインも許可）、動いている箱なら `sandux allow`。リストは箱の中の root だけが書き換えられ、AI は読むことしかできません。許可した行き先へはデータも送れます。許可リストは安全にするものではなく、被害の範囲を狭めるものです。
 
 ## 遮断のしくみ
 

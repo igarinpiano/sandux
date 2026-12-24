@@ -39,6 +39,9 @@ sandux - isolated Linux boxes for AI agents
   sandux view [BOX]                print the screen's (noVNC) URL and password, and open it in the browser
   sandux shell [BOX]               enter the box's terminal (tmux)
   sandux logs [BOX]                startup log
+  sandux allow [BOX] HOST...       allow more hosts in a running box (dev mode), at once
+      --remove                     take them back
+  sandux blocked [BOX]             list the hosts that a box tried and may not reach
   sandux cp FILE... BOX:[PATH]     copy files or folders into a box (paths there start from /work)
   sandux cp BOX:PATH... FOLDER     copy files or folders out of a box (:PATH if only one is running)
       --force                      replace what is already there (but never a folder on this machine)
@@ -480,7 +483,7 @@ cmd_start() {
       [ -z "$mode" ] || [ "$mode" = "$cur" ] ||
         die "$box was made in $cur mode, not $mode. Use another --name, or: sandux reset $name"
       [ -z "$allow$cpus$memory$ipv6" ] ||
-        info "note: --allow / --cpus / --memory / --ipv6 do not change an existing box (sandux reset $name to remake it)"
+        info "note: --allow / --cpus / --memory / --ipv6 do not change an existing box (for hosts: sandux allow $name HOST; for the rest: sandux reset $name)"
       [ -z "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || [ ! -f "$sdir/key-id" ] ||
         [ "$(key_id)" = "$(cat "$sdir/key-id")" ] ||
         info "note: $box keeps the key that it was made with, not the one that is set now (sandux reset $name to remake it)"
@@ -755,6 +758,65 @@ while True:
   echo
   if [ $rc = 0 ]; then echo "Result: all OK"; else echo "Result: something is NG (see the NG lines above)"; fi
   return $rc
+}
+
+# ---------------------------------------------------------------- allow / blocked
+# The allowlist of a running box in dev mode. The list is in the box, but only root can change it, and the AI is not root
+cmd_allow() {
+  local usage="usage: sandux allow [BOX] [--remove] HOST...   (without HOST: list what was added)"
+  local box="" remove="" hosts=() a out
+  for a in "$@"; do
+    case "$a" in
+      --remove) remove=remove ;;
+      -*) die "$usage" ;;
+      *.*) hosts+=("$a") ;;                 # the name of a box has no dot in it
+      *) { [ -z "$box" ] && [ ${#hosts[@]} -eq 0 ]; } || die "$usage"; box="$a" ;;
+    esac
+  done
+  [ ${#hosts[@]} -eq 0 ] || check_allow "${hosts[*]}"
+  box="$(dev_box "$box")"
+  if [ ${#hosts[@]} -gt 0 ]; then
+    "$CLI" exec --user root "$box" /usr/local/lib/sandux/allowlist "${remove:-add}" "${hosts[@]}" || die "the allowlist of $box was not changed"
+    if [ -n "$remove" ]; then info "no longer allowed in $box: ${hosts[*]}"
+    else info "now allowed in $box: ${hosts[*]}  (the AI can send data there as well)"; fi
+  elif [ -n "$remove" ]; then die "$usage"; fi
+  out="$("$CLI" exec --user root "$box" /usr/local/lib/sandux/allowlist added | clean | sed 's/^/  /')"
+  if [ -n "$out" ]; then printf 'Added to the allowlist of %s:\n%s\n' "$box" "$out"; else echo "Nothing is added to the allowlist of $box"; fi
+}
+
+cmd_blocked() {
+  local box; box="$(dev_box "${1:-}")"
+  "$CLI" exec --user root "$box" /usr/local/lib/sandux/allowlist blocked | clean | {
+    local n when host why any="" later=""
+    while IFS=$'\t' read -r n when host why; do
+      [ -n "$any" ] || printf '%6s  %-19s  %s\n' TIMES LAST HOST
+      any=1
+      [ -z "$why" ] || why="refused for another reason: $why"
+      [ -n "$why" ] || why="$(known_host "$host")"
+      if [ -z "$why" ]; then printf '%6s  %-19s  %s\n' "$n" "$when" "$host"
+      else later="$later$(printf '%6s  %-19s  %s' "$n" "$when" "$host  ($why)")"$'\n'; fi
+    done
+    printf '%s' "$later"      # what is probably of no interest comes last
+    if [ -n "$any" ]; then echo "To allow one, at once: sandux allow ${box#"$PREFIX"} HOST"; else echo "Nothing was blocked in $box"; fi
+  }
+}
+known_host() {  # hosts that programs in the box try by themselves
+  case "$1" in
+    http-intake.logs.us5.datadoghq.com|browser-intake-us5-datadoghq.com) echo "Claude Code's telemetry; it works without" ;;
+    downloads.claude.ai) echo "Claude Code's update check and plugins" ;;
+    update.googleapis.com|content-autofill.googleapis.com|optimizationguide-pa.googleapis.com|clients2.google.com)
+      echo "Chromium itself; pages work without" ;;
+  esac
+}
+
+dev_box() {  # dev_box [BOX] : a running box in dev mode that is new enough
+  local box; box="$(pick_box "${1:-}")" || exit 1
+  ctr_running "$box" || die "$box is not running (sandux start --name ${box#"$PREFIX"})"
+  [ "$(cat "$(state "$box")/mode" 2>/dev/null)" != research ] ||
+    die "$box is in research mode, where every public website is allowed. There is no allowlist"
+  "$CLI" exec --user root "$box" test -x /usr/local/lib/sandux/allowlist 2>/dev/null ||
+    die "$box was made by an older sandux, which cannot do this. Save your work, then: sandux reset ${box#"$PREFIX"}"
+  echo "$box"
 }
 
 # ---------------------------------------------------------------- cp
@@ -1077,6 +1139,9 @@ cmd_run() {
     clean < "$rdir/answer.raw" > "$rdir/answer.txt"; rm -f "$rdir/answer.raw"
     [ -s "$rdir/answer.txt" ] || rm -f "$rdir/answer.txt"
     take_extras "$box" "$rdir"
+    if [ "$mode" = dev ]; then
+      limited 10 "$CLI" exec --user root "$box" /usr/local/lib/sandux/allowlist blocked 2>/dev/null | head -c 20000 | clean > "$rdir/blocked.txt" || true
+    fi
     # Use the diff only if all of it arrived (half of one could still be applied, in part)
     if fetch 300 "$MAX_PATCH" "$rdir/changes.part" "$box" /usr/local/lib/sandux/export "$bc"; then
       mv "$rdir/changes.part" "$rdir/changes.patch"
@@ -1293,7 +1358,7 @@ show_changes() {  # show_changes DIR
 }
 
 cmd_diff() {
-  local rdir n
+  local rdir n host
   rdir=$(pick_run "${1:-}")
   if [ -s "$rdir/answer.txt" ]; then
     echo "== What Claude said at the end"
@@ -1305,6 +1370,10 @@ cmd_diff() {
     echo "== Other files that it left ($n, in $rdir/out)"
     (cd "$rdir/out" && find . ! -type d | sort | head -8 | sed 's/^\.\//  /' | clean)
     [ "$n" -le 8 ] || echo "  ..."
+  fi
+  if [ -s "$rdir/blocked.txt" ]; then
+    n="$(while IFS=$'\t' read -r _ _ host _; do [ -n "$(known_host "$host")" ] || printf '%s ' "$host"; done < "$rdir/blocked.txt" | cut -c1-400)"
+    [ -z "$n" ] || { echo "== Hosts that it tried and may not reach (to allow some: sandux run --allow HOST,...)"; echo "  $n"; }
   fi
   show_diff "$rdir"
 }
@@ -1514,6 +1583,8 @@ case "$cmd" in
   view)     cmd_view "$@" ;;
   shell)    cmd_shell "$@" ;;
   logs)     cmd_logs "$@" ;;
+  allow)    cmd_allow "$@" ;;
+  blocked)  cmd_blocked "$@" ;;
   cp)       cmd_cp "$@" ;;
   stop)     cmd_stop "$@" ;;
   reset)    cmd_reset "$@" ;;

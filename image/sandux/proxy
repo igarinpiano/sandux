@@ -198,7 +198,7 @@ def refuse_host(writer, host):
     log.info("DENY %r: not on the allowlist", host[:255])
     answer(writer, "403 Not on the sandux allowlist",
            "sandux: this host is not on the allowlist, so dev mode does not let it through.\n"
-           "To allow it, make the box with: sandux start --allow HOST")
+           "To allow it, run this on the computer that the box runs on: sandux allow HOST")
 
 
 async def handle(reader, writer, allowlist, upstream):

@@ -115,6 +115,8 @@ COPY image/novnc/ /usr/share/novnc/app/
 RUN sed -i 's#^</head>#    <script type="module" src="app/sandux-clipboard.js"></script>\n</head>#' /usr/share/novnc/vnc.html \
  && sed -i '/^<head>/r /usr/share/novnc/app/recover.html' /usr/share/novnc/vnc.html \
  && grep -q sandux-clipboard.js /usr/share/novnc/vnc.html && grep -q sandux-reloads /usr/share/novnc/vnc.html
+# Tell Claude Code where it is (which hosts it can reach, how to ask for more)
+RUN install -D -m 644 /etc/sandux/claude.md /etc/claude-code/CLAUDE.md
 # Chromium must not hide which site it connects to, or the proxy would refuse it (see image/sandux/proxy)
 RUN install -D -m 644 /etc/sandux/chromium-policy.json /etc/chromium/policies/managed/sandux.json
 # Open the terminal and the browser side by side. Only one desktop: with the usual four, turning the wheel over the
