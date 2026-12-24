@@ -328,8 +328,9 @@ cmd_build() {
     apple)
       # Apple container の build でベースの取り直しがどう扱われるかは未確認。--pull なら先に取り直す
       if [ -n "$pull" ]; then
-        base=$(sed -n 's/^ARG BASE_IMAGE=//p' "$SANDUX_ROOT/Containerfile")
-        "$CLI" image pull "$base"
+        for base in $(sed -n 's/^FROM \([^ ]*\).*/\1/p' "$SANDUX_ROOT/Containerfile"); do
+          "$CLI" image pull --platform linux/arm64 "$base"
+        done
       fi
       "$CLI" build ${pull:+--no-cache} --tag "$BASE_TAG" --file "$SANDUX_ROOT/Containerfile" "$SANDUX_ROOT" ;;
     *)
@@ -447,6 +448,7 @@ cmd_start() {
       args+=(--env "$v=$p")
     done
     args+=(--env "NO_PROXY=localhost,127.0.0.1,::1" --env "no_proxy=localhost,127.0.0.1,::1")
+    args+=(--env NODE_USE_ENV_PROXY=1)   # Node.js の fetch や http は、これがないと上の設定を見ない
   fi
   # キーの値はコマンドラインに載せず、名前だけ渡す（値は環境変数から読まれる）
   [ -n "${ANTHROPIC_API_KEY:-}" ] && args+=(--env ANTHROPIC_API_KEY)

@@ -35,7 +35,8 @@ PR を出すと、CI が Docker（x86_64 / arm64）、Podman、Mac で同じこ�
 | AI | Claude Code（npm の `stable`。箱の中での自動更新は止め、イメージの作り直しで新しくする） |
 | ブラウザ | Debian の `chromium`。Playwright CLI（`playwright-cli`）から操作。サンドボックスは有効のまま |
 | 画面 | TigerVNC（仮想画面）＋ openbox ＋ xterm（中で tmux）→ noVNC |
-| 道具 | bash, git, curl, ripgrep, jq, tmux, mise（言語はプロジェクトごとに mise で） |
+| Node.js | 公式のイメージ（`node:current-trixie-slim`）から。作り直すたびに、いちばん新しい版になる |
+| 道具 | bash, git, curl, ripgrep, jq, tmux, mise（ほかの言語や、別の版の Node.js はプロジェクトごとに mise で） |
 | 権限 | 一般ユーザー `agent`、`sudo` なし |
 
 Docker / Podman では、Chromium のサンドボックス（ユーザー名前空間）が既定の seccomp で止められるため、[`seccomp/chromium.json`](../seccomp/chromium.json) を使います。Docker の既定のプロファイルに、`clone` / `unshare` / `chroot` の許可だけを足したものです。Apple container は箱ごとに軽量な仮想マシンなので使いません。
@@ -59,7 +60,7 @@ image/sandux/make-seccomp  vsock を止める seccomp フィルターを作る�
 image/sandux/open-url      箱の中から URL を開くときに通す（Claude のログインは箱で開かない）
 image/novnc/               画面（noVNC）に足すコピーと貼り付けのキー
 image/etc/                 許可リストと tinyproxy の設定
-.github/workflows/         PR の確認（ci.yml）と、イメージの自動ビルド（publish.yml）
+.github/                   PR の確認（ci.yml）、イメージの自動ビルド（publish.yml）、依存の更新（dependabot.yml）
 tests/smoke.sh             イメージの動作確認（CI）
 tests/install.sh           入れる・新しくする・消すの確認（使い捨てのホームで試す）
 tests/diff.sh              diff / apply の確認（箱なしで動く）
@@ -73,6 +74,15 @@ tests/lan.sh               グローバルアドレスを持つ家庭内LANの�
 [`publish.yml`](../.github/workflows/publish.yml) が、`main` が変わったときと毎週月曜にイメージを作り、x86_64 と arm64 の両方で動作確認と遮断の実測に通ったものだけを `ghcr.io/igarinpiano/sandux` に置きます。落ちたときは、前のイメージがそのまま残ります。
 
 **Claude Code は、自由に再配布できるソフトではないので、配るイメージに入れてはいけません。** `sandux pull` が、取ってきたイメージの上に、手元で npm から入れて仕上げます（[`Containerfile.claude`](../Containerfile.claude)）。`publish.yml` は、置く前に、入っていないことを確かめています。
+
+## 新しくするしくみ
+
+| 何を | どうやって |
+| --- | --- |
+| Chromium などの Debian のパッケージ、Node.js、Claude Code、Playwright CLI、mise | 固定せず、毎週の自動ビルドがそのたびに新しくする。試験に通らなければ配らない |
+| 土台の Debian、試験で使う Playwright、GitHub Actions | 固定していて、[Dependabot](../.github/dependabot.yml) が毎週 PR で知らせる。CI に通ったものをマージする |
+
+Dependabot は、`FROM` に直に書いた版だけを読みます。`ARG` で渡す形にすると見つけられません。
 
 ## これから
 

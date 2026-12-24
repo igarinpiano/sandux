@@ -51,6 +51,11 @@ for mode in dev research; do
   curl -fsI --noproxy '*' "http://127.0.0.1:$port/vnc.html" | has -i '^cache-control: no-store' && ok "$mode: 画面のページをブラウザに覚えさせない" || ng "$mode: 画面のページをブラウザが覚えてしまう（更新しても古い画面が出る）"
 
   v=$(ex claude --version 2>&1) && ok "$mode: Claude Code $v" || ng "$mode: claude が動かない: $v"
+  v=$(ex node --version 2>&1) && ok "$mode: Node.js $v" || ng "$mode: node が動かない: $v"
+  [ "$(ex /usr/bin/node --version 2>&1)" = "$v" ] && ok "$mode: 古い Node.js が動かない" || ng "$mode: /usr/bin/node が古い"
+  # 開発モードでは、箱のプロキシを通らないと外に出られない。Node.js は、設定しないとプロキシを見ない
+  v=$(ex node -e 'fetch("https://registry.npmjs.org/semver").then(r => console.log(r.status), e => console.log(e.cause?.code || e.message))' 2>&1)
+  [ "$v" = 200 ] && ok "$mode: Node.js の fetch で、許可した行き先につながる" || ng "$mode: Node.js の fetch がつながらない: $v"
   v=$(ex playwright-cli --version 2>&1) && ok "$mode: playwright-cli $v" || ng "$mode: playwright-cli が動かない: $v"
   v=$(ex mise --version 2>&1) && ok "$mode: mise $v" || ng "$mode: mise が動かない: $v"
 

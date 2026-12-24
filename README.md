@@ -1,12 +1,12 @@
 # Sandux
 
+日本語 | [English](README.en.md)
+
 **AI エージェントに「専用のパソコンを1台」渡すための、隔離された Linux の箱です。**
 
 箱の中で Claude Code がコマンドを実行し、ブラウザを操作します。あなたは画面を開いて、見守り、止め、割り込めます。手元のパソコンのファイルは箱から見えず、家のネットワークの機器への通信も塞いでいます。
 
 ![左に端末、右に Chromium が開いた、箱の画面](docs/images/screen.png)
-
-*Sandux gives an AI coding agent its own isolated Linux desktop — a terminal, a real browser, and a firewall — on Apple's `container`, Docker or Podman. The commands and documentation are currently in Japanese only.*
 
 ## できること
 
@@ -23,7 +23,7 @@
 | --- | --- |
 | Mac | Apple シリコンの Mac、macOS 26 以降、[Apple container](https://github.com/apple/container) |
 | Linux | x86_64 か arm64、Docker か Podman（Podman は root なしでも動きます） |
-| 空き容量 | ダウンロードは約 620MB、イメージは約 2.3GB。作業用に、さらに数 GB の余裕を見てください |
+| 空き容量 | ダウンロードは約 700MB、イメージは約 2.3GB。作業用に、さらに数 GB の余裕を見てください |
 | Claude Code を使うとき | Claude のアカウントか、Anthropic の API キー |
 
 Windows では、WSL2 の Ubuntu の中で Linux と同じように動く想定ですが、まだ確かめていません。

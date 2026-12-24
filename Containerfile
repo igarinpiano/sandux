@@ -8,14 +8,17 @@
 # Claude Code は入れない。自由に再配布できるソフトではないため、配るイメージ（ghcr.io）に含めず、
 # 使う人の手元で Containerfile.claude が npm から入れて仕上げる（bin/sandux の pull と build がする）
 #
-# ベースイメージはダイジェストで固定しています。上げるときは中身を確かめてから
-# BASE_IMAGE を書き換えてください。
-ARG BASE_IMAGE=docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
-FROM ${BASE_IMAGE}
+# Node.js は公式のイメージから持ってくる（Debian のものは古い）。イメージを作り直すたびに、いちばん新しい版になる。
+# 長期サポート版に決めたいときは、current を lts に変える
+FROM docker.io/library/node:current-trixie-slim AS node
+
+# 土台はダイジェストで固定している。Dependabot が新しいものを PR で知らせる
+# （ARG で渡す形にすると Dependabot が読めないので、直に書く）
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 LABEL org.opencontainers.image.source=https://github.com/igarinpiano/sandux
 LABEL org.opencontainers.image.description="Isolated Linux desktop for AI coding agents (without Claude Code; use sandux pull)"
 
-# 固定するのは土台だけ。ほかの道具は、イメージを作り直すたびに新しい版にする
+# 固定するのは土台だけ。Node.js とほかの道具は、イメージを作り直すたびに新しい版にする
 # （.github/workflows/publish.yml が週1回作り直し、試験に通ったものだけを配る）。
 # Claude Code は stable（少し遅れて出る、大きな不具合のある版を飛ばしたもの）を使う。
 # 版を決めたいときは、ここを 2.1.353 のように書き換える
@@ -35,12 +38,23 @@ RUN apt-get update \
       ca-certificates curl git ripgrep jq less tmux procps tini tzdata \
       nano vim-tiny unzip xz-utils \
       nftables iproute2 tinyproxy \
-      nodejs npm \
+      libatomic1 \
       chromium fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji \
       tigervnc-standalone-server tigervnc-tools novnc python3-websockify \
       openbox xterm x11-xserver-utils \
  && rm -rf /var/lib/apt/lists/* \
  && ! command -v sudo
+
+# Node.js と npm（libatomic1 は node が使う）
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY --from=node /usr/local/LICENSE /usr/local/share/doc/nodejs/LICENSE
+# Debian の novnc が、古い nodejs を連れてくる（外すと apt の依存が壊れる）。/usr/bin/node も新しいものを指すようにする
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+ && dpkg-divert --divert /usr/bin/node.debian --rename --add /usr/bin/node \
+ && ln -s /usr/local/bin/node /usr/bin/node \
+ && node --version && npm --version && test "$(node --version)" = "$(/usr/bin/node --version)"
 
 # Playwright CLI / mise。root で /usr/local に入れるので、AI は書き換えられない。
 # 乗っ取られた版や壊れた版は、公開から数日で見つかって消されることが多い。公開から3日たったものに限る
@@ -56,8 +70,9 @@ RUN before="$(date -u -d '3 days ago' +%FT%TZ)" \
       "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
  && jq -er '.packages["node_modules/@anthropic-ai/claude-code"].version' package-lock.json \
       > /etc/sandux/claude-code.version \
- && cd / && rm -rf /tmp/v && npm cache clean --force \
- && { echo "Playwright CLI: $(playwright-cli --version)" \
+ && cd / && rm -rf /tmp/v && npm cache clean --force && rm -rf /root/.npm \
+ && { echo "Node.js: $(node --version)" \
+      && echo "Playwright CLI: $(playwright-cli --version)" \
       && echo "mise: $(mise --version 2>/dev/null)" \
       && echo "Chromium: $(chromium --version)"; } > /etc/sandux/versions \
  && cat /etc/sandux/versions /etc/sandux/claude-code.version && ! grep -q ': $' /etc/sandux/versions

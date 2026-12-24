@@ -67,9 +67,8 @@ jobs:
         env:
           SANDUX_BACKEND: docker
           PW_CHANNEL: chrome
-          NODE_PATH: ${{ runner.temp }}/pw/node_modules
         run: |
-          npm install --silent --no-fund --no-audit --prefix "$RUNNER_TEMP/pw" playwright-core@1.66.1
+          npm ci --silent --ignore-scripts --no-fund --no-audit --prefix tests
           tests/clipboard.sh
       - name: push
         env:

@@ -71,6 +71,7 @@ if [ "$mode" = dev ]; then
   [ -n "$up" ] || { log "the allowlist proxy did not start. Refusing to start."; exit 1; }
   p=http://127.0.0.1:3128
   proxy_env=(
+    NODE_USE_ENV_PROXY=1   # Node.js の fetch や http は、これがないと次の設定を見ない
     "HTTP_PROXY=$p" "HTTPS_PROXY=$p" "http_proxy=$p" "https_proxy=$p"
     "NO_PROXY=localhost,127.0.0.1,::1" "no_proxy=localhost,127.0.0.1,::1"
     "PLAYWRIGHT_MCP_PROXY_SERVER=$p"
