@@ -1,0 +1,55 @@
+#!/bin/bash
+# The allowlist of dev mode. Run as root: by the entrypoint, and from outside by sandux allow and sandux blocked.
+#   allowlist make             writes the list that the proxy goes by (it looks at the file for every connection)
+#   allowlist add HOST...      allows more hosts, at once. They stay allowed when a named box is resumed
+#   allowlist remove HOST...   takes back hosts that were added (what comes with sandux stays)
+#   allowlist added            lists the hosts that were added
+#   allowlist blocked          lists what was refused and still would be: times, last time, host, reason (tabs between)
+# Only root can write these files, so the AI cannot allow itself anything
+set -euo pipefail
+run=/etc/sandux/run
+log=/var/log/sandux/proxy.log
+
+# One host per line, in the form that the proxy takes. Only example.com, .example.com and *.example.com are accepted
+# (bin/sandux refuses anything else before it gets this far)
+hosts() {
+  tr ', ' '\n\n' | tr -d '\r\t' | tr '[:upper:]' '[:lower:]' | while read -r host; do
+    [ -n "$host" ] || continue
+    if [[ $host =~ ^(\*?\.)?[a-z0-9-]+(\.[a-z0-9-]+)*$ ]]; then echo "${host#\*}"
+    else echo "sandux: ignoring bad allowlist entry: $host" >&2; fi
+  done | sort -u
+}
+write() { cat > "$1.new"; chmod 0644 "$1.new"; mv "$1.new" "$1"; }     # all at once, since the proxy may be reading it
+
+case "${1:-}" in
+  make)
+    # What was given with --allow when the box was made is only the start: it can be taken back as well
+    [ -f "$run/added" ] || hosts <<<"${SANDUX_ALLOW:-}" | write "$run/added" ;;
+  add)    shift; { cat "$run/added"; printf '%s\n' "$@"; } | hosts | write "$run/added" ;;
+  remove)
+    shift
+    for host in $(printf '%s\n' "$@" | hosts); do
+      grep -qxF -- "$host" "$run/added" || { echo "sandux: $host was not added (see: sandux allow)" >&2; exit 1; }
+    done
+    { grep -vxFf <(printf '%s\n' "$@" | hosts) "$run/added" || true; } | write "$run/added" ;;
+  added)  cat "$run/added"; exit ;;
+  blocked)
+    { cat "$log.1" "$log" 2>/dev/null || true; } | awk -v list="$run/allowlist" '
+      BEGIN { while ((getline line < list) > 0) allowed[line] }
+      function ok(host,  rest) {
+        if (host in allowed) return 1
+        for (rest = "." host; rest != ""; rest = match(substr(rest, 2), /\./) ? substr(rest, RSTART + 1) : "")
+          if (rest in allowed) return 1
+        return 0
+      }
+      $3 == "DENY" {
+        host = $4; sub(/:$/, "", host); reason = $0; sub(/^[^:]*:[^:]*:[^:]*: /, "", reason)
+        if (reason == "not on the allowlist") { gsub(/\047/, "", host); reason = ""; if (ok(host)) next }
+        if (host !~ /^[a-z0-9._-]+$/ || host !~ /\./) next
+        key = host "\t" reason; n[key]++; last[key] = $1 " " substr($2, 1, 8)
+      }
+      END { for (key in n) printf "%d\t%s\t%s\n", n[key], last[key], key }' | sort -t "$(printf '\t')" -k2,2r | head -100
+    exit ;;
+  *) sed -n '2,8p' "$0" >&2; exit 2 ;;
+esac
+{ grep -v '^[[:space:]]*\(#\|$\)' /etc/sandux/allowlist-dev.txt | hosts; cat "$run/added"; } | sort -u | write "$run/allowlist"

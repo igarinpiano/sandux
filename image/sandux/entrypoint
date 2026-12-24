@@ -51,18 +51,7 @@ fi
 # --- 2. Dev mode: the proxy with the allowlist
 proxy_env=()
 if [ "$mode" = dev ]; then
-  {
-    grep -hv '^\s*\(#\|$\)' /etc/sandux/allowlist-dev.txt || true
-    tr ', ' '\n\n' <<<"${SANDUX_ALLOW:-}"
-  } | sed 's/\s//g' | grep -v '^$' | sort -u | while read -r host; do
-    # Only example.com / .example.com / *.example.com are accepted
-    # (bin/sandux refuses anything else before it gets this far)
-    if ! [[ $host =~ ^(\*?\.)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$ ]]; then
-      log "ignoring bad allowlist entry: $host"; continue
-    fi
-    echo "${host#\*}"
-  done > /etc/sandux/run/allowlist
-  chmod 0644 /etc/sandux/run/allowlist
+  /usr/local/lib/sandux/allowlist make
   # shellcheck disable=SC2016  # expanded by the inner shell
   setpriv --reuid=sandux-proxy --regid=sandux-proxy --clear-groups "${drop[@]}" \
     -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 TZ="${TZ:-}" UPSTREAM="${SANDUX_UPSTREAM_PROXY:-}" \

@@ -59,6 +59,8 @@ image/sandux/prepare       渡されたコピーを広げ、差分の起点を�
 image/sandux/agent-run     sandux run の作業を箱の中で1回動かす
 image/sandux/export        箱の中の変更を差分として書き出す
 image/sandux/proxy         許可リスト付きプロキシ（開発モードの出口）
+image/sandux/allowlist     許可リストを作る・足す・外す、断られた行き先を集める
+image/etc/claude.md        箱の Claude Code への説明（どこにつながるか、行き先の頼み方など）
 image/sandux/make-seccomp  vsock などを止める seccomp フィルターを作る（イメージを作るときに使う）
 image/sandux/desktop       Claude Code が画面を見て操作するための道具（MCP サーバー）
 image/sandux/desktop-control  画面の操作の表示と Stop ボタン（タスクバー）

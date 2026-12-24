@@ -93,6 +93,7 @@ for mode in dev research; do
   # Even with a fake key, what Claude Code prints at startup includes the skills it can use
   v=$(ex env -u CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY=sk-ant-dummy timeout 40 claude -p hi --output-format stream-json --verbose 2>&1 </dev/null) || true
   printf '%s\n' "$v" | has '"skills":\[[^]]*"playwright-cli"' && ok "$mode: Claude Code knows how to use the browser" || ng "$mode: Claude Code does not have the playwright-cli skill: $(printf '%s' "$v" | head -c 300)"
+  ex test -s /etc/claude-code/CLAUDE.md && ok "$mode: Claude Code is told about the box" || ng "$mode: Claude Code is not told about the box"
   printf '%s\n' "$v" | has '"name":"desktop","status":"connected"' && ok "$mode: Claude Code can use the desktop" || ng "$mode: Claude Code does not have the desktop tools: $(printf '%s' "$v" | grep -o '"mcp_servers":[^]]*' | head -c 300)"
   v=$(ex mise --version 2>&1) && ok "$mode: mise $v" || ng "$mode: mise does not work: $v"
 
@@ -154,11 +155,18 @@ box=sandux-smoke; state="${XDG_STATE_HOME:-$HOME/.local/state}/sandux/$box"; por
 before=$("$CLI" exec "$box" sh -c 'stat -c "%U %a %n" /usr/local/lib/sandux /usr/local/lib/sandux/* /etc/sandux/run /etc/passwd')
 ex sh -c 'rm -rf ~/.vnc; ln -s /usr/local/lib/sandux ~/.vnc; ln -s /etc/passwd /usr/local/lib/sandux/passwd 2>/dev/null
   ln -sf /etc/passwd /tmp/novnc.log; ln -sf /etc/passwd /tmp/xvnc-x; echo keep > /work/keep.txt'
+# The allowlist of a running box
+reach() { ex curl -s -o /dev/null --max-time 15 -w '%{http_connect}' "https://$1/"; }
+[ "$(reach example.com)" = 403 ] && "$S" blocked smoke | has '  example\.com$' && ok "blocked lists a host that was refused" || ng "blocked does not list a host that was refused: $("$S" blocked smoke 2>&1)"
+ex /usr/local/lib/sandux/allowlist add example.com >/dev/null 2>&1; [ "$(reach example.com)" = 403 ] && ok "the AI cannot allow hosts" || ng "the AI can allow hosts"
+"$S" allow smoke example.com >/dev/null 2>&1; [ "$(reach example.com)" = 200 ] && ok "allow works at once" || ng "allow does not work"
 "$S" stop "$box" >/dev/null 2>&1
 out=$("$S" start --name other 2>&1); other=$(cat "${state%smoke}other/port")
 [ -n "$other" ] && [ "$other" != "$port" ] && ok "another box does not use a stopped box's port" || ng "another box took the stopped box's port $port"
 "$S" reset other >/dev/null 2>&1
 out=$("$S" start --name smoke 2>&1) && [ "$(ex cat /work/keep.txt)" = keep ] && ok "it carries on where it was when resumed" || ng "cannot resume: $(printf '%s' "$out" | tail -1)"
+[ "$(reach example.com)" = 200 ] && ok "what was allowed stays allowed when resumed" || ng "what was allowed is lost when resumed"
+"$S" allow smoke --remove example.com >/dev/null 2>&1; [ "$(reach example.com)" = 403 ] && ok "allow --remove takes it back" || ng "allow --remove does not take it back"
 after=$("$CLI" exec "$box" sh -c 'stat -c "%U %a %n" /usr/local/lib/sandux /usr/local/lib/sandux/* /etc/sandux/run /etc/passwd')
 [ "$before" = "$after" ] && ok "on resuming, root does not write through links that the AI left" || { ng "on resuming, root wrote through a link"; diff <(echo "$before") <(echo "$after"); }
 ps=$("$CLI" exec "$box" ps -eo user:20,args)

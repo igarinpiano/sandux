@@ -12,6 +12,7 @@ sandux --allow example.com   # 開発モードの許可リストに足す（先�
 sandux view                  # 画面の URL とパスワードをもう一度出して、開く
 sandux shell                 # 箱の端末（tmux）に入る
 sandux logs                  # 起動ログ
+sandux allow lab example.com # 動いている箱の許可リストに足す（下の「つながる行き先を足す」）
 sandux cp ./report.md lab:   # 箱にファイルを入れる・取り出す（下の「ファイルをやり取りする」）
 sandux stop                  # 止める
 sandux reset lab             # 名前付きの箱を消して、初期化する
@@ -28,6 +29,23 @@ sandux list                  # 一覧
 - AI の作業に割り込むときは、先に箱の端末で `Esc` を押して Claude Code を止めてください
 - 箱の時刻は、手元のパソコンのタイムゾーンに合わせます
 - 箱の中に `sudo` はありません。道具を足したいときは、[`Containerfile`](../Containerfile) に書いて `sandux build` で作り直します
+
+## つながる行き先を足す（`allow` / `blocked`）
+
+開発モードの箱は、許可リストにある行き先にしかつながりません。足りないものは、箱を動かしたまま足せます。
+
+```sh
+sandux blocked lab                    # 箱がつなごうとして断られた行き先の一覧
+sandux allow lab example.com          # 足す（すぐ効く）。.example.com と書くとサブドメインも
+sandux allow lab --remove example.com # 外す
+sandux allow lab                      # 足したものの一覧
+```
+
+- 動いている箱が1つだけなら、箱の名前（`lab`）は省けます
+- 名前付きの箱では、止めて再開しても残ります。最初から Sandux に入っている行き先は外せません
+- **足した行き先へは、箱の中のデータも送れます。** 箱の Claude は、必要な行き先があれば名前と理由を伝えて頼むように教えられていますが、悪意のあるページに誘導されて頼むこともあります。知らない行き先は、足す前に確かめてください
+- `sandux run` では、作業中に断られた行き先が最後に出ます。次は `sandux run --allow example.com ...` で足してください
+- 変更できるのは手元の `sandux` だけです。箱の中の AI には変えられません
 
 ## ファイルをやり取りする（`cp`）
 
@@ -51,7 +69,7 @@ Node.js、Python（`venv` と `pip`）、C / C++ のコンパイラ、Git、`gh`
 mise use -g rust go java        # 例。バージョンは go@1.25 のように書く
 ```
 
-開発モードのままで、Python・Rust・Go・Java（Gradle / Maven）・Ruby・Deno・Bun・.NET を入れて、パッケージを取り、動かすところまで確かめています（Zig は入れるところまで）。PHP など、ほかのものは `--allow` で行き先を足す必要があるかもしれません。React や Next.js、TypeScript、Docker などの公式文書も読めます（一覧は[許可リスト](../image/etc/allowlist-dev.txt)）。
+開発モードのままで、Python・Rust・Go・Java（Gradle / Maven）・Ruby・Deno・Bun・.NET を入れて、パッケージを取り、動かすところまで確かめています（Zig は入れるところまで）。PHP など、ほかのものは `sandux allow` で行き先を足す必要があるかもしれません。React や Next.js、TypeScript、Docker などの公式文書も読めます（一覧は[許可リスト](../image/etc/allowlist-dev.txt)）。
 
 `git commit` は設定なしで動きます（名前は `sandux agent`。自分の名前にするなら `git config --global user.name` などで設定してください）。`ssh` はありません。`git@github.com:` の URL は、自動で HTTPS に読み替えます。
 

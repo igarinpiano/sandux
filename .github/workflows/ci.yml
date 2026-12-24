@@ -22,7 +22,7 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
-      - run: shellcheck -S warning -s bash install.sh bin/sandux image/sandux/{agent-run,desktop-control,entrypoint,export,firewall,nettest,open-browser,open-url,prepare,proxy-errors,session} tests/*.sh
+      - run: shellcheck -S warning -s bash install.sh bin/sandux image/sandux/{agent-run,allowlist,desktop-control,entrypoint,export,firewall,nettest,open-browser,open-url,prepare,proxy-errors,session} tests/*.sh
       # Right after a variable, macOS's bash takes non-ASCII characters for part of its name (write "${x}" rather than "$x" there)
       - name: variables next to non-ASCII text
         run: |
