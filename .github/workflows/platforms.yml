@@ -1,0 +1,76 @@
+name: platforms
+# Tries sandux where people use it besides Linux: in WSL on Windows, and on a Mac with Docker (Intel, or an older macOS).
+# (Apple container cannot run on GitHub's Macs.) Takes long, so only for pull requests that change what runs outside the
+# box or how it is cut off, and when started by hand
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["bin/sandux", "install.sh", "image/sandux/entrypoint", "image/sandux/firewall", "image/sandux/nettest",
+            "tests/basic.sh", "tests/wsl.sh", ".github/workflows/platforms.yml"]
+
+permissions:
+  contents: read
+
+env:
+  REPO: ${{ github.repository }}
+  SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  wsl:
+    runs-on: windows-2025
+    timeout-minutes: 50
+    env:
+      WSLENV: REPO:SHA      # lets these two through into WSL
+      WSL_UTF8: 1
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Ubuntu in WSL
+        run: |
+          wsl --version
+          wsl --install -d Ubuntu-24.04 --no-launch
+          if ($LASTEXITCODE) { exit 1 }
+          # WSL stops when nothing runs in it, and Docker with it
+          Start-Process -WindowStyle Hidden wsl -ArgumentList '-d','Ubuntu-24.04','-u','root','--','sleep','infinity'
+          Start-Sleep 5
+          wsl -d Ubuntu-24.04 -u root -- bash -c 'cat /etc/os-release | head -2; uname -r; ps -o comm= 1'
+      # This repository uses SHA-256 and is public, so get it by hand, and in WSL (Windows would change the line endings)
+      - name: checkout
+        run: |
+          wsl -d Ubuntu-24.04 -u root -- bash -c 'set -e; git init -q --object-format=sha256 /src; cd /src; git fetch -q --depth=1 https://github.com/$REPO $SHA; git checkout -q FETCH_HEAD; git log --oneline -1'
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Docker
+        run: wsl -d Ubuntu-24.04 -u root -- bash /src/tests/wsl.sh setup
+      - name: tests
+        run: wsl -d Ubuntu-24.04 -u root -- bash /src/tests/wsl.sh test
+      - name: the screen opens in Windows
+        run: |
+          $url = wsl -d Ubuntu-24.04 -u root -- bash /src/tests/wsl.sh screen
+          "screen: $url"
+          $page = Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 $url
+          if ($page.Content -match 'noVNC') { "OK    the page is reachable from Windows ($($page.StatusCode))" } else { "NG    it is another page"; exit 1 }
+
+  mac-docker:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      SANDUX_BACKEND: docker
+    steps:
+      - name: checkout
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
+          git checkout -q FETCH_HEAD
+      - name: Docker (Colima)
+        run: |
+          sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize
+          brew install --quiet colima docker docker-buildx
+          mkdir -p ~/.docker/cli-plugins
+          ln -sf "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plugins/docker-buildx
+          colima start --cpu 3 --memory 8 --disk 40
+          docker info --format '{{.NCPU}} CPUs, {{.MemTotal}} bytes, {{.KernelVersion}}'
+      - name: build
+        run: bin/sandux build
+      - name: tests
+        run: /bin/bash tests/basic.sh

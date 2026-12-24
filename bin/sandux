@@ -88,7 +88,11 @@ backend() {
   if [ "$(uname -s)" = Darwin ] && command -v container >/dev/null 2>&1; then echo apple; return; fi
   if command -v docker >/dev/null 2>&1; then echo docker; return; fi
   if command -v podman >/dev/null 2>&1; then echo podman; return; fi
-  die "no container runtime found (Apple container, docker or podman)"
+  if [ "$(uname -s)" = Darwin ]; then
+    die "nothing to run boxes with was found. On a Mac with Apple silicon and macOS 26 or later, install Apple container
+(https://github.com/apple/container/releases/latest). On any other Mac, install Docker Desktop, OrbStack or Colima"
+  fi
+  die "nothing to run boxes with was found. Install Docker or Podman"
 }
 case "${1:-}" in
   help|-h|--help|version|--version) BACKEND=none ;;            # these work without anything to run boxes
@@ -132,6 +136,30 @@ backend_up() {  # tells "there is no box" from "cannot tell, because Docker or t
     *)     "$CLI" ps -q >/dev/null 2>&1 ;;
   esac
 }
+# CPUs and memory (bytes) that boxes can have in all, as "4 8000000000". Docker Desktop, Colima and the like run boxes in
+# a virtual machine of their own, which has less than this machine, and refuse to give a box more CPUs than that
+engine_size() {
+  case "$BACKEND" in
+    docker) "$CLI" info --format '{{.NCPU}} {{.MemTotal}}' 2>/dev/null || true ;;
+    podman) "$CLI" info --format '{{.Host.CPUs}} {{.Host.MemTotal}}' 2>/dev/null || true ;;
+  esac
+}
+
+# Do boxes run in a virtual machine of Docker's or Podman's, rather than on this machine itself?
+# Then the box's gateway is that virtual machine, and this machine goes by another name
+in_docker_vm() {
+  local gw
+  case "$BACKEND" in
+    docker)
+      gw="$("$CLI" network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)"
+      [ -n "$gw" ] || return 1
+      case " $(host_addrs) " in *" $gw "*) return 1 ;; esac ;;
+    podman) [ "$(uname -s)" = Darwin ] ;;
+    *) return 1 ;;
+  esac
+}
+in_wsl() { [ -n "${WSL_DISTRO_NAME:-}" ] || grep -qis microsoft /proc/sys/kernel/osrelease; }     # Linux on Windows
+
 # Is Apple container ready to run boxes? Checked first, so as not to fail after a large download
 need_ready() {
   [ "$BACKEND" = apple ] || return 0
@@ -509,10 +537,15 @@ cmd_start() {
     *) "$CLI" image inspect "$IMAGE" >/dev/null 2>&1 || die "no image $IMAGE. Run: sandux pull  (or: sandux build)" ;;
   esac
   mode="${mode:-dev}" cpus="${cpus:-4}" memory="${memory:-6G}"
-  # No more CPUs than this machine has (Docker treats that as an error)
-  local ncpu
-  ncpu=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo "$cpus")
+  local ncpu="" bytes=""
+  read -r ncpu bytes <<<"$(engine_size)"
+  case "$ncpu" in ''|0|*[!0-9]*) ncpu="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo "$cpus")" ;; esac
   [ "$cpus" -gt "$ncpu" ] 2>/dev/null && cpus="$ncpu"
+  case "$bytes" in
+    ''|0|*[!0-9]*) ;;
+    *) [ "$bytes" -ge 3500000000 ] ||
+         info "note: $BACKEND has only $((bytes / 1000000)) MB of memory. Give it 4 GB or more, or the browser and Claude Code may crash" ;;
+  esac
 
   local port pw nets
   rm -rf "$sdir"; mkdir -p "$sdir"; chmod 700 "$STATE_DIR" "$sdir"
@@ -625,10 +658,20 @@ cmd_view() {
   echo "box:      $box  (mode $(cat "$sdir/mode"))"
   echo "screen:   $url"
   echo "password: $(cat "$sdir/vnc-password")"
-  if [ -z "${SANDUX_NO_OPEN:-}" ]; then
-    if command -v open >/dev/null 2>&1; then open "$url"
-    elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1 || true
-    fi
+  [ -n "${SANDUX_NO_OPEN:-}" ] || open_url "$url"
+}
+
+open_url() {
+  local r
+  if in_wsl; then      # in the browser on Windows. (cmd.exe would trip over the & in the address)
+    for r in rundll32.exe /mnt/c/Windows/System32/rundll32.exe; do
+      command -v "$r" >/dev/null 2>&1 || continue
+      "$r" url.dll,FileProtocolHandler "$1" >/dev/null 2>&1 || true
+      return 0
+    done
+  fi
+  if command -v open >/dev/null 2>&1; then open "$1"
+  elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$1" >/dev/null 2>&1 || true
   fi
 }
 
@@ -715,7 +758,14 @@ while True:
   sleep 1
   kill -0 "$LISTENER_PID" 2>/dev/null || die "could not listen on port $lport for the test"
 
-  local targets=("gateway:$lport") a
+  # The box's way to this machine: its gateway, or, from a virtual machine of Docker's, an address with a name
+  local gw=gateway targets=() a
+  if in_docker_vm; then
+    a=host.docker.internal; [ "$BACKEND" != podman ] || a=host.containers.internal
+    gw="$("$CLI" run --rm --entrypoint getent "$IMAGE" ahostsv4 "$a" 2>/dev/null | awk '{print $1; exit}' || true)"
+    info "boxes run in a virtual machine here; from there, this machine is ${gw:-not known by a name (only its own addresses are tried)}"
+  fi
+  [ -z "$gw" ] || targets+=("$gw:$lport")
   for a in $(host_addrs); do
     case "$a" in *:*) targets+=("[$a]:$lport") ;; *) targets+=("$a:$lport") ;; esac
   done

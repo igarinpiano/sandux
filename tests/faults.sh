@@ -25,6 +25,7 @@ case "$1" in
   run) [ ! -e "$F/slow" ] || sleep 2
        [ ! -e "$F/error" ] || { cat "$F/error" >&2; exit 125; }; touch "$F/up" ;;
   rm) rm -f "$F/up" ;;
+  info) cat "$F/size" 2>/dev/null ;;
   container) [ -e "$F/up" ]; exit ;;
   inspect) [ ! -e "$F/hiccup" ] || { rm "$F/hiccup"; exit 1; }; [ ! -e "$F/up" ] || echo true ;;
   exec) case "$*" in
@@ -85,6 +86,17 @@ check "a named box says when it keeps an older key" grep -q 'keeps the key' "$F/
 check "and says nothing without a key" test -z "$(grep 'keeps the key' "$F/out")"
 "$B" "$S" test-net --lan > "$F/out" 2>&1
 check "--lan without a value says so" grep -q 'needs a value' "$F/out"
+
+echo "### Other machines"
+fresh vm; echo "2 2000000000" > "$F/size"
+"$B" "$S" start --name vm > "$F/out" 2>&1
+check "a box gets no more CPUs than Docker's virtual machine has" grep -q -- '--cpus 2 ' "$F/calls"
+check "it says when that has too little memory" grep -q 'only 2000 MB' "$F/out"
+fresh big; echo "64 64000000000" > "$F/size"; "$B" "$S" start --name big > "$F/out" 2>&1
+check "with enough, a box gets the usual 4, and nothing is said" test -n "$(grep -- '--cpus 4 ' "$F/calls")" -a -z "$(grep 'MB of memory' "$F/out")"
+mkdir "$t/wsl"; printf '#!/bin/sh\nprintf "%%s|" "$@" > "$F/opened"\nexit 1\n' > "$t/wsl/rundll32.exe"; chmod +x "$t/wsl/rundll32.exe"
+(unset SANDUX_NO_OPEN; WSL_DISTRO_NAME=Ubuntu PATH="$t/wsl:$PATH" "$B" "$S" view big > "$F/out" 2>&1); rc=$?
+check "in WSL, the screen opens in the browser on Windows" test $rc = 0 -a "$(cat "$F/opened")" = "url.dll,FileProtocolHandler|$(sed -n 's/^screen:   //p' "$F/out")|"
 
 echo "### This machine's addresses (BusyBox writes them differently)"
 sed -n '/^host_nets() {/,/^}/p' "$S" > "$t/host_nets.sh"; mkdir "$t/busybox"

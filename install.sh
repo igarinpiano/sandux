@@ -72,7 +72,13 @@ next_steps() {
       echo "    echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> $rc" ;;
   esac
   if [ "$(uname -s)" = Darwin ]; then
-    if ! command -v container >/dev/null 2>&1; then
+    local major; major="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)"
+    if command -v container >/dev/null 2>&1 || command -v docker >/dev/null 2>&1 || command -v podman >/dev/null 2>&1; then :
+    elif [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ] || [ "${major:-0}" -lt 26 ]; then
+      # Apple container needs Apple silicon and macOS 26
+      echo "- Nothing to run boxes with is installed. On this Mac, install one of Docker Desktop, OrbStack and Colima, and start it."
+      echo "  Give it at least 4 GB of memory (Colima: colima start --cpu 4 --memory 6)"
+    else
       echo "- Apple container, which runs the boxes, is not installed. Install the file ending in \"installer-signed.pkg\" from"
       echo "  the page below (it asks for an admin password), then run: container system start"
       echo "  (when it asks whether to install the kernel [Y/n], press Enter)"
