@@ -1,4 +1,7 @@
 .git
 .github
 tests
-README.md
+*.md
+docs
+LICENSE
+NOTICE

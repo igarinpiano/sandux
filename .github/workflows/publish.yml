@@ -7,7 +7,7 @@ name: publish
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md']
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE', 'NOTICE']
   schedule:
     # 毎週月曜 3:23（日本時間）。コードが変わらなくても、Chromium や Claude Code を新しくする
     - cron: '23 18 * * 0'
