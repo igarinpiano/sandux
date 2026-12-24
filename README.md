@@ -40,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh 
 
 実行する前に中身を見たいときは、[`install.sh`](install.sh) を開くか、クローンして `./install.sh` を実行してください。
 
-「PATH が通っていません」と出たら、表示された1行を実行して、ターミナルを開き直してください。
+「is not on your PATH」と出たら、表示された1行を実行して、ターミナルを開き直してください。
 
 **3. 箱を開きます。**
 

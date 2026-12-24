@@ -1,11 +1,11 @@
 #!/bin/bash
-# sandux diff / apply の確認。箱は使わず、箱から届いたことにした差分を置いて試す（git だけで動く）。
-# 差分は AI が自由に作れるので、注意点をすり抜けようとするものも混ぜる。
-# 結果は「OK/NG ...」の行で出す。NG があれば終了コード 1
+# Tests for sandux diff / apply. Uses no boxes: it puts diffs in place as if they came from one (needs only git).
+# The AI is free to make up a diff, so some of these try to slip past the warnings.
+# Prints the results as "OK/NG ..." lines. Exits with 1 if there is any NG
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 S="$here/bin/sandux"
-export SANDUX_BACKEND="${SANDUX_BACKEND:-docker}"   # 呼ばれないが、実行環境がなくても動くように決めておく
+export SANDUX_BACKEND="${SANDUX_BACKEND:-docker}"   # never called, but set so that this runs on a machine without any
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 export XDG_STATE_HOME="$t/state"
@@ -13,8 +13,8 @@ run="$t/state/sandux/runs/20260101-000000"
 fails=0
 ok() { echo "OK    $*"; }
 ng() { echo "NG    $*"; fails=$((fails + 1)); }
-has()  { case "$out" in *"$2"*) ok "$1" ;; *) ng "$1: 「$2」が出ない"; printf '%s\n' "$out" | sed 's/^/      /' ;; esac; }
-hasnt() { case "$out" in *"$2"*) ng "$1: 「$2」が出た"; printf '%s\n' "$out" | sed 's/^/      /' ;; *) ok "$1" ;; esac; }
+has()  { case "$out" in *"$2"*) ok "$1" ;; *) ng "$1: \"$2\" is missing"; printf '%s\n' "$out" | sed 's/^/      /' ;; esac; }
+hasnt() { case "$out" in *"$2"*) ng "$1: \"$2\" is there"; printf '%s\n' "$out" | sed 's/^/      /' ;; *) ok "$1" ;; esac; }
 gc() { git -C "$repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
 
 new_repo() {  # new_repo sha1|sha256
@@ -25,22 +25,22 @@ new_repo() {  # new_repo sha1|sha256
   printf '#!/bin/sh\necho hi\n' > "$repo/tool"; chmod +x "$repo/tool"
   printf 'one\0two' > "$repo/bin.dat"
   gc add -A; gc commit -qm init
-  echo 'SECRET=1' > "$repo/.env"     # 未追跡
+  echo 'SECRET=1' > "$repo/.env"     # untracked
 }
-new_run() {  # 標準入力を、箱から届いた差分として置く
+new_run() {  # puts standard input in place as a diff that came from a box
   rm -rf "$t/state"; mkdir -p "$run"
   echo "$repo" > "$run/repo"; git -C "$repo" rev-parse HEAD > "$run/base"
   echo test > "$run/task"; echo "done" > "$run/status"
   cat > "$run/changes.patch"
 }
-work_patch() {  # work_patch コマンド: 元のリポジトリの写しで実行し、その差分を出す（箱の中の export と同じ形）
+work_patch() {  # work_patch COMMAND: runs it in a copy of the repository and prints the diff (in the same form as export in the box)
   rm -rf "$t/box"; cp -a "$repo" "$t/box"; rm -f "$t/box/.env"
   ( cd "$t/box" && eval "$1" && git add -A &&
     git diff --cached --binary --no-renames --src-prefix=a/ --dst-prefix=b/ HEAD )
 }
 
 for format in sha1 sha256; do
-  echo "### $format のリポジトリ"
+  echo "### $format repository"
   new_repo $format
   work_patch '
     mkdir -p .github/workflows .claude pkg/.vscode
@@ -51,68 +51,68 @@ for format in sha1 sha256; do
     git init -q --object-format=$format sub; git -C sub -c user.name=t -c user.email=t@t commit -q --allow-empty -m s' 2>/dev/null | new_run
   before=$(cd "$repo" && find . -type f -exec cksum {} + | sort)
   out=$("$S" diff 2>&1)
-  has "日本語の名前の CI 設定を知らせる" "サーバーの上で動くもの: .github/workflows/日本語.yml"
-  has "AI エージェントの設定を知らせる" "AI エージェントが読む設定や指示: .claude/settings.json"
-  has "MCP の設定を知らせる" "AI エージェントが読む設定や指示: .mcp.json"
-  has "下の階層の .vscode を知らせる" "自動で読む設定: pkg/.vscode/tasks.json"
-  has "空白や é を含むスクリプトを知らせる" "シェルスクリプト: evil é.sh"
-  has "大文字小文字を変えた Makefile を知らせる" "動くもの: gnuMAKEfile"
-  has "注意点が2つ付くファイル（新しい実行ファイル）も出せる" "newtool  [新規・実行可]"
-  has "注意点が2つ付くファイル（新しいリンク）も出せる" "newlink  [新規・リンク]"
-  has "指す先を変えたリンクを知らせる" "link -> /etc/passwd"
-  has "前からある実行ファイルの変更を知らせる" "実行ファイルの中身が変わった: tool"
-  has "実行権限が付いたことを知らせる" "実行ファイル（実行権限）が増えた・変わった: a.txt"
-  has "バイナリを知らせる" "バイナリファイル（中身を確かめられない）: bin.dat"
-  has "箱の中で作られた git リポジトリを知らせる" "別の git リポジトリ（中身は差分に入っていない）: sub"
+  has "warns about CI settings with a Japanese name" "runs on a server, such as GitHub Actions: .github/workflows/日本語.yml"
+  has "warns about AI agent settings" "that your own AI agents read: .claude/settings.json"
+  has "warns about MCP settings" "that your own AI agents read: .mcp.json"
+  has "warns about .vscode further down" "settings that tools read by themselves, for example when you open the folder: pkg/.vscode/tasks.json"
+  has "warns about a script with a space and an accent in its name" "shell script: evil é.sh"
+  has "warns about a Makefile in different case" "runs when you build, install or test: gnuMAKEfile"
+  has "can show a file with two notes (a new executable)" "newtool  [new, executable]"
+  has "can show a file with two notes (a new link)" "newlink  [new, link]"
+  has "warns about a link that points elsewhere now" "link -> /etc/passwd"
+  has "warns about changes to an existing executable" "the contents of an executable file changed: tool"
+  has "warns about a newly executable file" "a new or newly executable file: a.txt"
+  has "warns about a binary" "binary file (its contents cannot be checked): bin.dat"
+  has "warns about a git repository made in the box" "another git repository made in the box (its contents are not in the diff): sub"
   top_out="$out"; out=$(cd "$repo/src" && "$S" diff 2>&1)
-  [ "$out" = "$top_out" ] && ok "下のフォルダから実行しても同じ一覧が出る" || ng "下のフォルダから実行すると一覧が変わる"
+  [ "$out" = "$top_out" ] && ok "gives the same list from a subfolder" || ng "gives a different list from a subfolder"
   [ "$before" = "$(cd "$repo" && find . -type f -exec cksum {} + | sort)" ] &&
-    ok "diff はリポジトリを変えない" || ng "diff がリポジトリを変えた"
+    ok "diff does not change the repository" || ng "diff changed the repository"
   out=$(echo n | "$S" apply 2>&1)
   [ "$before" = "$(cd "$repo" && find . -type f -exec cksum {} + | sort)" ] &&
-    ok "apply: n なら何も変えない" || ng "apply: n なのに変わった"
+    ok "apply: n changes nothing" || ng "apply: something changed in spite of n"
   out=$(cd "$repo/src" && echo y | "$S" apply 2>&1)
   [ "$(readlink "$repo/link")" = /etc/passwd ] && [ -f "$repo/.github/workflows/日本語.yml" ] &&
     cmp -s "$repo/bin.dat" "$t/box/bin.dat" &&
-    ok "apply: y で全部取り込む（バイナリも）" || { ng "apply: 取り込めない"; echo "$out" | tail -3; }
+    ok "apply: y applies everything (binaries too)" || { ng "apply: cannot apply"; echo "$out" | tail -3; }
 done
 
-echo "### すり抜けようとする差分"
+echo "### Diffs that try to slip through"
 new_repo sha1
 a_id=$(git -C "$repo" rev-parse --short HEAD:link)
-# 種類（120000）を書かずに、前からあるリンクの指す先を変える
+# Change where an existing link points, without writing the type (120000)
 printf '%s\n' 'diff --git a/link b/link' "index $a_id..1111111" '--- a/link' '+++ b/link' '@@ -1 +1 @@' \
   '-a.txt' '\ No newline at end of file' '+../../.ssh/id_ed25519' '\ No newline at end of file' | new_run
-out=$("$S" diff 2>&1); has "種類を書かないリンクの変更も知らせる" "link -> ../../.ssh/id_ed25519"
-# 端末を操る文字と、表示の順を入れ替える文字
+out=$("$S" diff 2>&1); has "warns about a changed link even without its type" "link -> ../../.ssh/id_ed25519"
+# Characters that drive the terminal, and ones that reorder the text shown
 printf '%s\n' 'diff --git a/l2 b/l2' 'new file mode 120000' '--- /dev/null' '+++ b/l2' '@@ -0,0 +1 @@' \
   $'+\033[2K\033[1Aevil\033]0;pwn\007\xc2\x9b2K\xe2\x80\xaetxt' '\ No newline at end of file' | new_run
 out=$("$S" diff 2>&1)
-hasnt "エスケープ文字を端末に出さない" $'\033'; hasnt "C1 制御文字を端末に出さない" $'\xc2\x9b'
-hasnt "表示の順を入れ替える文字を端末に出さない" $'\xe2\x80\xae'
+hasnt "prints no escape characters to the terminal" $'\033'; hasnt "prints no C1 control characters to the terminal" $'\xc2\x9b'
+hasnt "prints no characters that reorder the text" $'\xe2\x80\xae'
 
-refuse() {  # refuse 説明 : 標準入力の差分を取り込もうとして、断られることを確かめる
+refuse() {  # refuse DESCRIPTION : tries to apply the diff on standard input, and checks that it is refused
   new_run
   before=$(cd "$t" && find . -path ./state -prune -o -type f -exec cksum {} + | sort)
-  if out=$(echo y | "$S" apply 2>&1); then ng "$1: 断らない"; printf '%s\n' "$out"; else ok "$1: 断る"; fi
-  [ "$before" = "$(cd "$t" && find . -path ./state -prune -o -type f -exec cksum {} + | sort)" ] || ng "$1: ファイルが変わった"
+  if out=$(echo y | "$S" apply 2>&1); then ng "$1: not refused"; printf '%s\n' "$out"; else ok "$1: refused"; fi
+  [ "$before" = "$(cd "$t" && find . -path ./state -prune -o -type f -exec cksum {} + | sort)" ] || ng "$1: files changed"
 }
 newfile() { printf '%s\n' "diff --git a/$1 b/$1" 'new file mode 100755' '--- /dev/null' "+++ b/$1" '@@ -0,0 +1 @@' '+evil'; }
-newfile ../outside.txt | refuse "作業フォルダの外に書く差分"
-newfile .git/hooks/pre-commit | refuse ".git の中に書く差分"
-newfile .GIT/hooks/pre-commit | refuse ".GIT の中に書く差分"
+newfile ../outside.txt | refuse "a diff that writes outside the working folder"
+newfile .git/hooks/pre-commit | refuse "a diff that writes into .git"
+newfile .GIT/hooks/pre-commit | refuse "a diff that writes into .GIT"
 { printf '%s\n' 'diff --git a/d b/d' 'new file mode 120000' '--- /dev/null' '+++ b/d' '@@ -0,0 +1 @@' '+..' '\ No newline at end of file'
-  newfile d/outside.txt; } | refuse "リンクを作ってその先に書く差分"
+  newfile d/outside.txt; } | refuse "a diff that makes a link and writes through it"
 printf '%s\n' 'diff --git a/.env b/.env' '--- a/.env' '+++ b/.env' '@@ -1 +1 @@' '-SECRET=1' '+SECRET=2' |
-  refuse "未追跡のファイルを書き換える差分"
+  refuse "a diff that changes an untracked file"
 
 rm -f "$run/changes.patch"; echo "timeout, no-changes-received" > "$run/status"
-out=$("$S" diff 2>&1) && ng "受け取れなかった run: 成功扱いになる" || has "受け取れなかった run を「変更なし」と言わない" "差分を受け取れていません"
-: > "$run/changes.patch"; out=$("$S" diff 2>&1); has "変更のない run" "変更はありません"
-out=$("$S" diff ../runs/20260101-000000 2>&1) && ng "run の名前に / を使える" || ok "run の名前に / を使えない"
+out=$("$S" diff 2>&1) && ng "a run without its diff: counts as success" || has "does not call a run without its diff \"no changes\"" "The diff was not received"
+: > "$run/changes.patch"; out=$("$S" diff 2>&1); has "a run without changes" "No changes"
+out=$("$S" diff ../runs/20260101-000000 2>&1) && ng "run names may contain /" || ok "run names may not contain /"
 
 ln -s "$S" "$t/sandux-link"
-out=$("$t/sandux-link" runs 2>&1); has "シンボリックリンクから呼んでも動く" 20260101-000000
+out=$("$t/sandux-link" runs 2>&1); has "works when called through a symbolic link" 20260101-000000
 
 echo "== NG: $fails"
 [ "$fails" = 0 ]

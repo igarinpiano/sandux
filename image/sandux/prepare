@@ -1,7 +1,7 @@
 #!/bin/bash
-# 渡された作業フォルダのコピー（標準入力の tar）を /work に広げ、差分の起点を作る（agent ユーザー）。
-#   prepare [sha1|sha256]    起点のコミットを標準出力に書く
-# オブジェクトの形式は元のリポジトリに合わせる（違うと、バイナリの差分を取り込めない）
+# Unpacks the copy of the working folder (a tar on standard input) into /work, and sets the baseline (as agent).
+#   prepare [sha1|sha256]    writes the baseline commit to standard output
+# Uses the same object format as the original repository (otherwise diffs of binaries could not be applied)
 set -euo pipefail
 format="${1:-sha1}"
 d="$HOME/.sandux-run"
@@ -9,11 +9,11 @@ mkdir -p "$d"
 cd /work
 tar -x
 git init -q --object-format="$format"
-# -f: .gitignore に当たるのにコミットされているファイルも起点に入れる（入れないと、その変更が差分に出ない）
+# -f: put committed files that match .gitignore into the baseline too (or their changes would not show in the diff)
 git add -A -f
 git -c user.name=sandux -c user.email=sandux@localhost -c commit.gpgsign=false \
   commit -q --allow-empty -m "sandux: base"
-# 差分を作るための控え。作業中に /work/.git がどうなっても、差分を作れるようにする
+# A copy to make the diff from, so that it can be made whatever becomes of /work/.git during the work
 rm -rf "$d/base.git"
 cp -a .git "$d/base.git"
 git rev-parse HEAD

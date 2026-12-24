@@ -1,14 +1,14 @@
 #!/bin/bash
-# agent ユーザーで動く「デスクトップ」。
-# Xvnc（仮想画面）→ openbox → xterm の中の tmux
-# （これをブラウザに見せる noVNC は、entrypoint が別のユーザーで動かしている）
-# 画面を閉じても tmux の中の作業は続く。
+# The "desktop", run as the agent user.
+# Xvnc (a virtual screen) -> openbox -> tmux inside xterm
+# (noVNC, which shows it in a browser, is run by the entrypoint as another user)
+# Work in tmux goes on after the screen is closed.
 set -uo pipefail
 
 geometry="${SANDUX_GEOMETRY:-1600x900}"
 log() { echo "sandux: $*" >&2; }
 
-# 名前付きの箱を再開したときは、前回の鍵とソケットが残っていて Xvnc が起動できない
+# When a named box is resumed, the lock and socket from last time are still there and keep Xvnc from starting
 rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
 
 Xvnc :1 -geometry "$geometry" -depth 24 \
@@ -19,28 +19,28 @@ Xvnc :1 -geometry "$geometry" -depth 24 \
 for _ in $(seq 100); do [ -S /tmp/.X11-unix/X1 ] && break; sleep 0.1; done
 export DISPLAY=:1
 
-# openbox の起動が終わりきる前に端末を開くと、端末は openbox の返事を5秒待つことがあり、その間は何も使えない
+# A terminal opened before openbox has finished starting may wait 5 seconds for its answer, and is unusable meanwhile
 ready=/tmp/.openbox-ready
 rm -f "$ready"
 openbox --startup "touch $ready" >/tmp/openbox.log 2>&1 &
 for _ in $(seq 100); do [ -e "$ready" ] && break; sleep 0.05; done
 
-# トークンかキーを渡されているときは、Claude Code を最初に起動したときのログイン方法の質問を飛ばす
+# When a token or key was passed in, skip the question about how to log in when Claude Code first starts
 if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ] && [ ! -e "$HOME/.claude.json" ]; then
   echo '{"hasCompletedOnboarding": true}' > "$HOME/.claude.json"
 fi
 
-# 作業用の tmux（Claude Code はこの中で動かす）
+# tmux for the work (Claude Code runs in it)
 if ! tmux has-session -t main 2>/dev/null; then
   tmux new-session -d -s main -c /work -x 200 -y 50
   tmux send-keys -t main "clear; cat /usr/local/lib/sandux/welcome.txt" Enter
 fi
 
-# 左に端末。閉じられたら開き直す
+# The terminal on the left. Open it again if it is closed
 (
   while true; do
-    # disallowedWindowOps: tmux や Claude Code がコピーした文字を、画面のクリップボードに入れられるようにする
-    # （既定では止められている。読み出しなど、ほかのものは止めたまま）
+    # disallowedWindowOps: let text copied by tmux or Claude Code reach the screen's clipboard
+    # (off by default; everything else, such as reading the clipboard, stays off)
     xterm -xrm 'XTerm*disallowedWindowOps: 20,21,SetXprop,GetSelection' -geometry 110x52+0+0 -fa 'DejaVu Sans Mono' -fd 'Noto Sans Mono CJK JP' -fs 11 \
       -title 'sandux: tmux' -e tmux attach -t main >/dev/null 2>&1
     sleep 1
@@ -48,6 +48,6 @@ fi
 ) &
 
 log "desktop is up (mode=${SANDUX_MODE:-?})"
-# どれかが落ちても箱は動かし続ける。tmux が消えたら終わる
+# Keep the box running even if one of these dies. End when tmux is gone
 while tmux has-session -t main 2>/dev/null; do sleep 5; done
 log "tmux session ended; stopping the box"

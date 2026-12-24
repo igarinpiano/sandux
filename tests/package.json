@@ -1,7 +1,7 @@
 {
   "name": "sandux-tests",
   "private": true,
-  "description": "試験だけで使うもの（箱やイメージには入らない）。版は Dependabot が PR で上げる",
+  "description": "Used only by the tests (not in the box or the image). Dependabot opens pull requests for new versions",
   "devDependencies": {
     "playwright-core": "1.66.1"
   }

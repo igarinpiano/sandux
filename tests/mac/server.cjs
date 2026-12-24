@@ -1,6 +1,6 @@
-// Mac の本物のブラウザで、画面のコピーと貼り付けのキーを試すための、偽の画面サーバー（箱の代わり）。
-//   node server.cjs noVNCの置き場 ポート [Cache-Control の値]
-// つながったら「箱で選んだ文字」として HELLO-FROM-BOX を送り、届いたキーと貼り付けを標準出力に書く
+// A fake screen server (in place of a box), to test the screen's copy and paste keys in real browsers on a Mac.
+//   node server.cjs NOVNC_DIR PORT [Cache-Control value]
+// On connection it sends HELLO-FROM-BOX as "the text selected in the box", and prints the keys and pastes that arrive
 const http = require('http'),
   fs = require('fs'),
   path = require('path'),
@@ -24,7 +24,7 @@ const srv = http.createServer((q, r) => {
   const f = path.join(root, decodeURIComponent(new URL(q.url, 'http://x').pathname));
   if (!f.startsWith(path.resolve(root)) || !fs.existsSync(f) || fs.statSync(f).isDirectory())
     return r.writeHead(404).end();
-  // 日付は、Debian の noVNC と同じ古いものにする（ブラウザが「当分変わらない」と判断する）
+  // Use an old date, like Debian's noVNC (browsers take it to mean "will not change for a while")
   const h = {
     'Content-Type': types[path.extname(f)] || 'application/octet-stream',
     'Last-Modified': 'Wed, 12 Mar 2025 19:25:30 GMT',
@@ -54,7 +54,7 @@ srv.on('upgrade', (q, s) => {
   const W = 800,
     H = 450;
   const steps = [
-    // 本物の箱と同じようにパスワードを聞く（何を入れても通す）
+    // Ask for a password like a real box (anything is accepted)
     [12, () => send(Buffer.from([1, 2]))],
     [1, () => send(Buffer.alloc(16, 7))],
     [16, () => send(Buffer.alloc(4))],

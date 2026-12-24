@@ -1,21 +1,21 @@
 name: publish
 
-# イメージを作り、試験に通ったものだけを ghcr.io に置く。使う側は bin/sandux pull で取ってくる。
-# 試験は Claude Code を入れた状態（sandux:latest）でし、置くのは入れる前のもの（sandux-base:latest）。
-# Claude Code は自由に再配布できるソフトではないので、置くイメージに入れてはいけない。
-# 試験に落ちたら何も置き換えないので、latest はいつも最後に通ったもの
+# Builds the image, and puts it on ghcr.io only if it passes the tests. Users get it with bin/sandux pull.
+# The tests use the image with Claude Code in it (sandux:latest); what is published is the one before (sandux-base:latest).
+# Claude Code may not be freely redistributed, so it must not be in the published image.
+# If a test fails, nothing is replaced, so latest is always the last one that passed
 on:
   push:
     branches: [main]
     paths-ignore: ['**.md', 'docs/**', 'LICENSE', 'NOTICE']
   schedule:
-    # 毎週月曜 3:23（日本時間）。コードが変わらなくても、Chromium や Claude Code を新しくする
+    # Mondays at 3:23 (Japan time). Updates Chromium, Claude Code and so on, even if the code did not change
     - cron: '23 18 * * 0'
   workflow_dispatch:
 
 permissions: {}
 
-# 2つ同時に走ると latest が前後するので、順番に
+# Two at once could put latest in the wrong order, so one after the other
 concurrency:
   group: publish
 
@@ -41,7 +41,7 @@ jobs:
     env:
       SANDUX_BACKEND: docker
     steps:
-      # このリポジトリは SHA-256 形式なので actions/checkout が使えない。手で取り出す
+      # This repository uses SHA-256, so actions/checkout does not work. Check it out by hand
       - name: checkout
         env:
           TOKEN: ${{ github.token }}
@@ -61,7 +61,7 @@ jobs:
         run: tests/smoke.sh
       - name: network test (test-net)
         run: SANDUX_NO_OPEN=1 bin/sandux test-net
-      # 画面のコピーと貼り付けを、ランナーに入っている Chrome で試す（arm64 には Chrome がない）
+      # Try copy and paste on the screen with the Chrome on the runner (there is no Chrome on arm64)
       - name: clipboard test
         if: matrix.arch == 'amd64'
         env:
@@ -79,14 +79,14 @@ jobs:
           printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker tag sandux-base:latest "$IMAGE:${{ matrix.arch }}"
           docker push -q "$IMAGE:${{ matrix.arch }}"
-      # 使う人と同じように取ってきて仕上げられるか。latest を置き換える前に確かめる
+      # Can it be fetched and finished the way users do it? Check before replacing latest
       - name: pull test
         run: |
           docker image rm sandux:latest sandux-base:latest "$IMAGE:${{ matrix.arch }}"
           bin/sandux pull "${{ matrix.arch }}"
           docker run --rm --entrypoint claude sandux:latest --version
 
-  # 両方の試験に通ったら、1つの名前にまとめて latest を置き換える
+  # When both have passed their tests, join them under one name and replace latest
   release:
     needs: build
     runs-on: ubuntu-24.04
@@ -101,4 +101,4 @@ jobs:
           printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           tag="$(TZ=Asia/Tokyo date +%Y%m%d)-${GITHUB_SHA::7}"
           docker buildx imagetools create -t "$IMAGE:latest" -t "$IMAGE:$tag" "$IMAGE:amd64" "$IMAGE:arm64"
-          echo "\`bin/sandux pull\`（この版に戻すとき: \`bin/sandux pull $tag\`）" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`bin/sandux pull\` (to go back to this version: \`bin/sandux pull $tag\`)" >> "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,6 @@
 name: mac-browser
-# Mac の本物の Safari と Chrome で、画面のコピーと貼り付けのキーを試す。
-# Mac の機械は台数が少なく順番待ちが長いので、画面まわりを変えた PR と、手で動かしたときだけ
+# Tests the screen's copy and paste keys in the real Safari and Chrome on a Mac.
+# Macs are few and the queue is long, so only for pull requests that change the screen, and when started by hand
 on:
   workflow_dispatch:
   pull_request:

@@ -8,7 +8,7 @@ Inside the box, Claude Code runs commands and drives a real browser. You open th
 
 ![The box's screen, with a terminal on the left and Chromium on the right](docs/images/screen.png)
 
-> **Good to know first:** the commands print their messages in Japanese, and the detailed docs are in Japanese too. This page covers what you need to get started. Issues in English are welcome.
+> **Good to know first:** the commands speak English, but the detailed docs are in Japanese. This page covers what you need to get started. Issues in English are welcome.
 
 ## What it does
 
@@ -85,7 +85,7 @@ The box only gets **a copy of what you have committed**. Untracked files such as
 
 To copy inside the box's screen, select text and press `Cmd+C`; paste with `Cmd+V` (elsewhere, `Ctrl+Shift+C` / `V`). In the terminal the highlight disappears when you release the mouse, but the text is still selected.
 
-`sandux help` lists every option, and there is more in the [usage guide](docs/usage.md) (both in Japanese).
+`sandux help` lists every option, and there is more in the [usage guide](docs/usage.md) (in Japanese).
 
 ## What it protects, and what it does not
 

@@ -1,4 +1,4 @@
-// 試験用: ページで起きたことを、試験のサーバーに送る
+// For tests: sends what happens on the page to the test server
 const send = (s) => navigator.sendBeacon('/log', s);
 const el = () => {
   const a = document.activeElement;
@@ -35,7 +35,7 @@ setInterval(() => {
 window.addEventListener('DOMContentLoaded', () =>
   send(`page clipboard-keys=${!!document.querySelector('script[src*=sandux-clipboard]')} url=${location.search}`),
 );
-// パスワード欄が出たら、画面の上での位置を知らせる（本物のマウスでクリックするため）
+// When the password field appears, report where it is on the screen (to click it with a real mouse)
 const wait = setInterval(() => {
   const r = document.getElementById('noVNC_password_input')?.getBoundingClientRect();
   if (!r?.width) return;

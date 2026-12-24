@@ -1,7 +1,7 @@
 #!/usr/bin/python3
-# 画面（noVNC）を配る websockify。ページをブラウザに覚えさせない。
-# 何も言わないと、ブラウザはファイルの日付（noVNC の古い日付）から「当分変わらない」と判断し、
-# sandux を新しくしても、同じアドレスで前に開いた古い画面を出し続ける
+# websockify, which serves the screen (noVNC). Keeps browsers from caching the pages.
+# If told nothing, a browser takes the files' (old) dates to mean that they will not change for a while, and
+# keeps showing the old page from the same address even after sandux was updated
 from websockify import websocketproxy
 
 handler = websocketproxy.ProxyRequestHandler
