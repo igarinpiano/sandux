@@ -1,6 +1,6 @@
 name: mac-shell
 # 本物の Mac で、macOS 標準の古い bash と道具を使って、インストールと差分の取り込みを試す（箱は使わない）。
-# 非公開のリポジトリでは Mac の実行時間が割高（Linux の約10倍）なので、時間のかかるブラウザの試験（mac-browser）とは分けている
+# 時間のかかるブラウザの試験（mac-browser）とは分けている
 on:
   workflow_dispatch:
   pull_request:

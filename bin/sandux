@@ -354,7 +354,7 @@ cmd_pull() {
     # Apple container は、指定しないと使わない x86_64 の分まで取ってくることがある
     apple) "$CLI" image pull --platform linux/arm64 "$ref" ;;
     *)     "$CLI" pull "$ref" ;;
-  esac || die "could not pull $ref (the first time on this machine, log in to ghcr.io: see README)"
+  esac || die "could not pull $ref (check the network and the tag; a private image needs a login to ghcr.io)"
   # Apple container の build は、ビルド用の VM を動かしたままにする。動いていなかったなら、終わったら止める
   [ "$BACKEND" != apple ] || builder="$("$CLI" builder status --quiet 2>/dev/null || true)"
   add_claude "$ref" || rc=1

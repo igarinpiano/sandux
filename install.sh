@@ -1,8 +1,8 @@
 #!/bin/bash
 # sandux を入れる。新しくするときは sandux update（か、もう一度実行）。消すときは sandux uninstall
 #
-#   クローンから:            ./install.sh
-#   リポジトリの公開後は:    curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
+#   クローンから入れるなら:  ./install.sh
 #
 # 置くもの（管理者の権限は使わない。シェルの設定も書き換えない）:
 #   ~/.local/share/sandux/     本体
@@ -39,7 +39,7 @@ fetch() {
     case "$ref" in *[!A-Za-z0-9._/-]*|*..*) die "SANDUX_REF が正しくありません: $ref" ;; esac
     echo "sandux: $ref を取ってきます"
     curl -fsSL --proto '=https' -o "$work/src.tgz" "https://github.com/$REPO/archive/$ref.tar.gz" ||
-      die "取ってこられませんでした。リポジトリが公開される前は、クローンの中で ./install.sh を実行してください"
+      die "取ってこられませんでした。ネットワークを確かめて、やり直してください"
     mkdir "$work/src"
     tar -xzf "$work/src.tgz" -C "$work/src" --strip-components=1
     src="$work/src"
@@ -48,10 +48,9 @@ fetch() {
       sed -n 's/^comment=\([0-9a-f]\{7\}\).*/\1/p' | head -n 1 || true)"
   fi
   mkdir "$work/app"
-  for f in bin image seccomp Containerfile Containerfile.claude .dockerignore README.md; do
+  for f in bin image seccomp Containerfile Containerfile.claude .dockerignore README.md LICENSE NOTICE; do
     cp -R "$src/$f" "$work/app/"
   done
-  [ ! -f "$src/LICENSE" ] || cp "$src/LICENSE" "$work/app/"
   echo "${version:-unknown}" > "$work/app/VERSION"
   echo "$origin" > "$work/app/SOURCE"
   chmod -R u+rwX,go-w "$work/app"

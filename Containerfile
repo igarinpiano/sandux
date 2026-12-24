@@ -13,6 +13,7 @@
 ARG BASE_IMAGE=docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 FROM ${BASE_IMAGE}
 LABEL org.opencontainers.image.source=https://github.com/igarinpiano/sandux
+LABEL org.opencontainers.image.description="Isolated Linux desktop for AI coding agents (without Claude Code; use sandux pull)"
 
 # 固定するのは土台だけ。ほかの道具は、イメージを作り直すたびに新しい版にする
 # （.github/workflows/publish.yml が週1回作り直し、試験に通ったものだけを配る）。
