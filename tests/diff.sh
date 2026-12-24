@@ -7,7 +7,8 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 S="$here/bin/sandux"
 export SANDUX_BACKEND="${SANDUX_BACKEND:-docker}"   # never called, but set so that this runs on a machine without any
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+# (pwd -P: git goes by the real folder, and on macOS the usual temporary one is reached through a link)
+t=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$t"' EXIT
 export XDG_STATE_HOME="$t/state"
 run="$t/state/sandux/runs/20260101-000000"
 fails=0
@@ -151,6 +152,22 @@ newfile .GIT/hooks/pre-commit | refuse "a diff that writes into .GIT"
   newfile d/outside.txt; } | refuse "a diff that makes a link and writes through it"
 printf '%s\n' 'diff --git a/.env b/.env' '--- a/.env' '+++ b/.env' '@@ -1 +1 @@' '-SECRET=1' '+SECRET=2' |
   refuse "a diff that changes an untracked file"
+
+echo "### The records of runs"
+new_repo sha1; work_patch 'echo 1 >> a.txt' | new_run
+printf 'All fixed.\n\033]0;x\007Bye.\n' | tr -d '\033\007' > "$run/answer.txt"; mkdir "$run/out"; echo x > "$run/out/report.html"; echo x > "$run/out/$(printf 'a\033[2Jb')"
+out=$(cd "$t" && "$S" diff 2>&1); has "diff shows what Claude said" "  All fixed."; has "diff shows the other files" "  report.html"
+hasnt "their names cannot drive the terminal" "$(printf '\033')"
+other="$t/other"; git init -q "$other"; cp -R "$run" "$t/state/sandux/runs/20260102-000000"; echo "$other" > "$t/state/sandux/runs/20260102-000000/repo"
+out=$(cd "$repo/src" && "$S" diff 2>&1); has "in a repository, it is about the latest run of that" "== 20260101-000000  repository: $repo"
+out=$(cd "$t" && "$S" diff 2>&1); has "elsewhere, about the latest of all" "== 20260102-000000"
+out=$("$S" runs 2>&1); has "runs shows the repository" "20260102-000000   done         other                test"
+out=$(cd "$repo" && echo y | "$S" apply 2>&1); hasnt "apply does not repeat what Claude said" "All fixed."
+out=$("$S" runs 2>&1); has "runs shows what was applied" "20260101-000000   applied      repo-sha1            test"
+out=$("$S" runs rm 20260102-000000 20260109-000000 2>&1); has "runs rm with a wrong name says so" "no such run: 20260109-000000"
+[ -d "$t/state/sandux/runs/20260102-000000" ] && ok "and deletes nothing" || ng "runs rm with a wrong name deleted something"
+"$S" runs rm ../runs >/dev/null 2>&1 && ng "runs rm takes paths" || ok "runs rm takes no paths"
+"$S" runs rm 20260102-000000 >/dev/null 2>&1; [ ! -e "$t/state/sandux/runs/20260102-000000" ] && [ -d "$run" ] && ok "runs rm deletes the one that was named" || ng "runs rm deleted the wrong one, or none"
 
 rm -f "$run/changes.patch"; echo "timeout, no-changes-received" > "$run/status"
 out=$("$S" diff 2>&1) && ng "a run without its diff: counts as success" || has "does not call a run without its diff \"no changes\"" "The diff was not received"

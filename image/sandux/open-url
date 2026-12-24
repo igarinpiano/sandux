@@ -1,8 +1,10 @@
 #!/bin/bash
-# Called when a program in the box opens a URL (the BROWSER environment variable).
+# Called when a program in the box opens a URL (the BROWSER environment variable). Opens it in the browser that Claude
+# Code uses as well.
 # Do not open the logins of Claude and GitHub in the box's browser: the AI in the box could use the logged-in state.
 # When this fails, Claude Code and gh print the URL for you to open in your own browser
 case "${1:-}" in
   https://claude.com/*|https://claude.ai/*|https://platform.claude.com/*|https://console.anthropic.com/*|https://github.com/login*) exit 1 ;;
+  http://*|https://*) exec /usr/local/lib/sandux/open-browser "$1" ;;
+  *) exit 1 ;;
 esac
-exec xdg-open "$@"

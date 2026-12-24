@@ -92,13 +92,37 @@ do("type", text="replaced")
 check(field() == "replaced", "a triple click selects a line", repr(field()))
 check(do("zoom", x1=640, y1=0, x2=960, y2=180)[1] in ((1200, 675), (1280, 720), "jpeg"), "zoom shows a part larger", do("zoom", x1=640, y1=0, x2=960, y2=180))
 
-run("xdotool", "mousemove", "700", "500")       # as if the person had moved the mouse
+# The Stop button: found by its color on the right of the taskbar, and pressed like a person would
+def button(color):
+    return run("python3", "-c", """
+from PIL import ImageGrab
+import sys
+p = ImageGrab.grab(xdisplay=":1"); w, h = p.size; want = tuple(bytes.fromhex(sys.argv[1]))
+at = [(x, y) for y in range(h - 24, h) for x in range(w // 2, w) if p.getpixel((x, y)) == want]
+print(*(at[len(at) // 2] if len(at) > 200 else ()))""", color).split()
+
+
+def press(at):
+    run("xdotool", "mousemove", *at, "click", "1")
+    time.sleep(0.8)
+
+
+time.sleep(0.8)
+red = button("c62828")
+check(red, "the taskbar shows a Stop button while it is used")
+run("xdotool", "mousemove", "700", "500")       # a person moving the mouse is no reason to stop
+check(do("key", keys="End")[1], "it goes on when the person moves the mouse")
+press(red or ["0", "0"])
 words, size = do("type", text=" and more")
-check(words.startswith("Not done: the person") and size and field() == "replaced", "it holds back when the person uses the mouse, and shows the desktop", words)
+check("pressed Stop" in words and size is None and field() == "replaced", "after Stop, it does nothing", words)
+check("pressed Stop" in do("screenshot")[0], "after Stop, it does not even look")
+check(not button("c62828"), "after Stop, the button goes away")
+time.sleep(1.2)
+press([str(int(red[0])) if red else "0", red[1] if red else "0"])      # Allow again, in the same place
 do("click", x=960, y=400)
 do("key", keys="End")
 do("type", text=" again")
-check(field() == "replaced again", "after that it goes on", repr(field()))
+check(field() == "replaced again", "after Allow again, it goes on", repr(field()))
 
 for tool, args in (("click", {"x": 1281, "y": 5}), ("key", {"keys": "nosuchkey"}), ("click", {"x": 5}), ("click", {"x": 5, "y": 5, "button": "6"}), ("nothing", {})):
     r = ask("tools/call", name=tool, arguments=args)["result"]
@@ -114,6 +138,8 @@ check(len(shown) > len(hidden), "it can minimize the browser and bring it back",
 
 server.stdin.close()
 check(server.wait(10) == 0, "it ends together with Claude Code")
+time.sleep(0.8)
+check(not button("c62828"), "at the end, the Stop button goes away")
 run("playwright-cli", "close")
 print(f"== NG: {fails}")
 sys.exit(1 if fails else 0)

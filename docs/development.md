@@ -61,6 +61,7 @@ image/sandux/export        箱の中の変更を差分として書き出す
 image/sandux/proxy         許可リスト付きプロキシ（開発モードの出口）
 image/sandux/make-seccomp  vsock などを止める seccomp フィルターを作る（イメージを作るときに使う）
 image/sandux/desktop       Claude Code が画面を見て操作するための道具（MCP サーバー）
+image/sandux/desktop-control  画面の操作の表示と Stop ボタン（タスクバー）
 image/sandux/open-url      箱の中から URL を開くときに通す（Claude と GitHub のログインは箱で開かない）
 image/sandux/open-browser  タスクバーの「Browser」。ブラウザを前に出すか、閉じていれば開く
 image/novnc/               画面（noVNC）に足すコピーと貼り付けのキー
@@ -70,6 +71,7 @@ tests/smoke.sh             イメージの動作確認（CI）
 tests/desktop.py           画面の操作の確認（smoke.sh から動かす）
 tests/install.sh           入れる・新しくする・消すの確認（使い捨てのホームで試す）
 tests/diff.sh              diff / apply の確認（箱なしで動く）
+tests/cp.sh                cp の確認（細工したものを箱が返す場面も。箱なしで動く）
 tests/faults.sh            Docker が一瞬答えない、同じ名前で同時に起動する、などの確認（箱なしで動く）
 tests/proxy.py             許可リスト付きプロキシの確認（箱なしで動く）
 tests/seccomp.py           seccomp フィルターの確認（箱なしで動く）

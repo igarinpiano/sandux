@@ -39,6 +39,9 @@ sandux - isolated Linux boxes for AI agents
   sandux view [BOX]                print the screen's (noVNC) URL and password, and open it in the browser
   sandux shell [BOX]               enter the box's terminal (tmux)
   sandux logs [BOX]                startup log
+  sandux cp FILE... BOX:[PATH]     copy files or folders into a box (paths there start from /work)
+  sandux cp BOX:PATH... FOLDER     copy files or folders out of a box (:PATH if only one is running)
+      --force                      replace what is already there (but never a folder on this machine)
   sandux stop [BOX]                stop (a disposable box is deleted)
   sandux reset NAME                delete a named box, to start afresh
   sandux list                      list the boxes
@@ -55,7 +58,9 @@ sandux - isolated Linux boxes for AI agents
       --repo DIR                   the working folder (default: the git repository you are in)
       --keep                       do not delete the box at the end (to look at it on the screen)
   sandux runs                      list the runs so far
-  sandux diff [RUN]                list what a run changed and what to look out for (default: the latest run)
+  sandux runs rm RUN...            delete the records of these runs
+  sandux diff [RUN]                show what Claude said, what a run changed and what to look out for
+                                   (default: the latest run of the repository you are in)
   sandux apply [RUN]               apply the diff to your working folder (asks first; runs and builds nothing)
   sandux test-net [--lan ADDR:PORT]...
                                    test for real that traffic is blocked (listens on this machine and tries to reach it)
@@ -216,6 +221,15 @@ check_allow() {
   for h in "${hosts[@]+"${hosts[@]}"}"; do
     [[ $h =~ $re ]] || die "bad --allow entry '$h': write only the name of the host, like example.com (or .example.com for its subdomains too)"
   done
+}
+
+# This machine's time zone, as a name like Asia/Tokyo. Nothing if that cannot be told (the box then goes by UTC)
+local_tz() {
+  local z="${TZ:-}"
+  z="${z#:}"
+  [ -n "$z" ] || z="$(readlink /etc/localtime 2>/dev/null)" || z="$(cat /etc/timezone 2>/dev/null)" || true
+  z="${z##*/zoneinfo/}"
+  [[ ! $z =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] || printf '%s' "$z"
 }
 
 # Tells whether the key in the environment is the one a box was made with (a checksum, not the key)
@@ -513,6 +527,8 @@ cmd_start() {
               --env "SANDUX_HOST_ADDRS=$nets")
   [ -n "$allow" ] && args+=(--env "SANDUX_ALLOW=$allow")
   [ -n "$ipv6" ] && args+=(--env SANDUX_IPV6=1)
+  local tz; tz="$(local_tz)"
+  [ -n "$tz" ] && args+=(--env "TZ=$tz")
   if [ "$mode" = dev ]; then
     # Make every process in the box use the proxy (including those exec'ed later)
     local p=http://127.0.0.1:3128 v
@@ -520,6 +536,7 @@ cmd_start() {
       args+=(--env "$v=$p")
     done
     args+=(--env "NO_PROXY=localhost,127.0.0.1,::1" --env "no_proxy=localhost,127.0.0.1,::1")
+    args+=(--env "JAVA_TOOL_OPTIONS=-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=3128 -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=3128")
     args+=(--env NODE_USE_ENV_PROXY=1)   # without this, Node.js's fetch and http ignore the settings above
   fi
   # Pass only the names of the keys, not their values on the command line (they are read from the environment)
@@ -740,6 +757,154 @@ while True:
   return $rc
 }
 
+# ---------------------------------------------------------------- cp
+# Copies files between this machine and a box, as tar over exec (which works the same with every backend).
+# What comes out of a box can be anything, since the AI may tamper with whatever runs in it. So unpack it into a new
+# folder first, clean it up there, and only then move it into place
+MAX_COPY=$((4 * 1024 * 1024 * 1024))
+
+cmd_cp() {
+  local usage="usage: sandux cp [--force] FILE... BOX:[PATH]
+       sandux cp [--force] BOX:PATH... FOLDER_OR_NAME
+  Paths in the box start from /work. Leave out BOX (:PATH) if only one is running"
+  local force="" args=() a last dst box="" from_box="" from_here=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -f|--force) force=1 ;;
+      -r|-a) ;;                            # folders are always copied whole
+      --) shift; args+=("$@"); break ;;
+      -*) die "unknown option for cp: $1" ;;
+      *) args+=("$1") ;;
+    esac
+    shift
+  done
+  last=$((${#args[@]} - 1))
+  [ "$last" -ge 1 ] || die "$usage"
+  dst="${args[$last]}"; unset "args[$last]"
+  for a in "${args[@]}"; do
+    if ! in_box "$a"; then from_here=1; continue; fi
+    [ -z "$from_box" ] || [ "$box" = "${a%%:*}" ] || die "copy from one box at a time"
+    box="${a%%:*}"; from_box=1
+  done
+  if in_box "$dst"; then
+    [ -z "$from_box" ] || die "$usage"
+    box="${dst%%:*}"
+  elif [ -n "$from_here" ]; then die "$usage"; fi
+  box="$(pick_box "$box")"
+  ctr_running "$box" || die "$box is not running (sandux start --name ${box#"$PREFIX"})"
+  for a in "${args[@]}"; do
+    if [ -n "$from_box" ]; then copy_out "$box" "${a#*:}" "$dst" "$force"; else copy_in "$box" "$a" "${dst#*:}" "$force"; fi
+  done
+}
+in_box() { case "${1%%:*}" in "$1"|*[!A-Za-z0-9_-]*) return 1 ;; esac; }   # BOX:PATH or :PATH (./a:b is a local file)
+
+# Run in the box: unpacks standard input. Into the folder TO if there is one, or else under the name TO
+# shellcheck disable=SC2016
+RECEIVE='set -euo pipefail
+cd /work; name="$1" to="${2:-.}" force="$3"
+case "$to" in */) mkdir -p -- "$to" ;; esac
+if [ -d "$to" ]; then to="${to%/}/$name"; else mkdir -p -- "$(dirname -- "$to")"; fi
+to="$(realpath -ms -- "$to")"
+if { [ -e "$to" ] || [ -L "$to" ]; } && [ -z "$force" ]; then echo "$to is already there (--force replaces it)" >&2; exit 1; fi
+tmp="$(mktemp -d -- "$(dirname -- "$to")/.sandux-cp.XXXXXX")"
+clean_up() { rm -rf -- "$tmp"; }; trap clean_up EXIT
+tar -x --no-same-owner --warning=no-unknown-keyword -C "$tmp" -f -
+rm -rf -- "$to"; mv -T -- "$tmp/$name" "$to"; printf "%s\n" "$to"'
+
+copy_in() {  # copy_in BOX LOCAL_PATH BOX_PATH FORCE
+  local box="$1" src="$2" name dir out secrets
+  local opts=(-cf -)
+  [ -e "$src" ] || die "no such file: $src"
+  # Go by the real folder, so that "." and "folder/" have a name too. Of a link to a file, copy the file
+  if [ -d "$src" ]; then src="$(cd "$src" && pwd -P)"; elif [ -L "$src" ]; then opts=(-hcf -); fi
+  name="$(basename "$src")"; dir="$(cd "$(dirname "$src")" && pwd -P)"
+  [ "$name" != / ] || die "this would copy the whole machine"
+  # COPYFILE_DISABLE: otherwise macOS adds a ._ file with its own attributes to each file
+  out="$(COPYFILE_DISABLE=1 tar -C "$dir" "${opts[@]}" "./$name" | ctr_exec_in "$box" bash -c "$RECEIVE" - "$name" "$3" "$4" 2>&1)" ||
+    { printf '%s\n' "$out" | clean | tail -3 >&2; die "could not copy $2 into $box"; }
+  info "copied $2 to $(printf '%s\n' "$out" | clean | tail -1) in $box"
+  secrets="$(cd "$dir" && find "./$name" -name node_modules -prune -o -type f \( -name .env -o -name '.env.*' -o -name '*.pem' \
+      -o -name 'id_rsa' -o -name 'id_ed25519' -o -name .npmrc -o -name .netrc \) ! -name '*.example' ! -name '*.sample' -print 2>/dev/null
+    ! grep -qs '://[^/@]*:[^/@]*@' "./$name/.git/config" || echo "./$name/.git/config (a password in a URL)")"
+  if [ -n "$secrets" ]; then
+    info "note: the AI in the box can now read these as well:"
+    printf '%s\n' "$secrets" | head -5 | sed 's/^\./ /'
+  fi
+}
+
+copy_out() {  # copy_out BOX BOX_PATH LOCAL_PATH FORCE
+  local box="$1" src="$2" to="$3" force="$4" name dir tmp f rel n=0
+  case "$src" in /*) ;; *) src="/work/$src" ;; esac
+  while case "$src" in */|*/.) true ;; *) false ;; esac; do src="${src%.}"; src="${src%/}"; done
+  name="${src##*/}"
+  case "$name" in ''|..) die "name a file or a folder in the box" ;; esac
+  if [ -d "$to" ]; then dir="$to"; to="$name"; else dir="$(dirname "$to")"; to="$(basename "$to")"; fi
+  [ -d "$dir" ] || die "no such folder: $dir"
+  dir="$(cd "$dir" && pwd -P)"; to="${dir%/}/$to"
+  # Never put what an AI made in the place of a whole folder, or among the files in it
+  if [ -d "$to" ] && [ ! -L "$to" ]; then die "$to is already there. Move it away, or copy to another name"; fi
+  if { [ -e "$to" ] || [ -L "$to" ]; } && [ -z "$force" ]; then die "$to is already there (--force replaces it)"; fi
+
+  tmp="$(mktemp -d "${dir%/}/.sandux-cp.XXXXXX")"
+  COPY_TMP="$tmp"; trap 'rm -rf "$COPY_TMP"' EXIT; trap 'exit 130' INT TERM HUP
+  take_tree "$box" "$src" "$tmp/new" "$tmp/left-out" "$MAX_COPY" 2> "$tmp/err" ||
+    { clean < "$tmp/err" | tail -3 >&2; die "could not copy $src from $box"; }
+  rm -f "$to"             # with --force. If it is a link to a folder, mv would go into that folder
+  mv "$tmp/new/$name" "$to"
+  info "copied $src from $box to $to"
+  if [ -s "$tmp/left-out" ]; then
+    info "left out links that point out of what was copied:"; head -5 "$tmp/left-out" | clean >&2
+  fi
+  # The same warnings as for a diff
+  while IFS= read -r -d '' f; do
+    rel="${f#"$to"/}"; [ "$rel" != "$f" ] || rel="${f##*/}"
+    rel="${rel//$'\n'/?}"; file_warning "$rel"; [ -n "$warn" ] || continue
+    n=$((n + 1)); [ "$n" -gt 5 ] || printf '  ! %s: %s\n' "$warn" "$rel"
+  done < <(find "$to" -name node_modules -prune -o ! -type d -print0 2>/dev/null) > "$tmp/warn"
+  if [ -s "$tmp/warn" ]; then
+    info "this was made in the box, so look at these before you use them:"; clean < "$tmp/warn" >&2
+    n=$(find "$to" ! -type d | wc -l | tr -d ' '); echo "  (up to 5 are shown; $n files in all)" >&2
+  fi
+  rm -rf "$tmp"; trap - EXIT INT TERM HUP
+}
+
+# Take a file or folder out of a box into the new folder NEW (as NEW/name), with nothing dangerous left in it: only that
+# one thing, and only files, folders and links that stay inside. Lists the links that were left out in LEFT_OUT
+take_tree() {  # take_tree BOX BOX_PATH NEW LEFT_OUT MAX_BYTES
+  local name="${2##*/}" new="$3" l target
+  mkdir "$new"
+  # shellcheck disable=SC2016  # expanded in the box
+  ctr_exec "$1" bash -c 'cd -- "$(dirname -- "$1")" && exec tar -cf - -- "./$(basename -- "$1")"' - "$2" |
+    head -c "$(($5 + 1))" > "$new.tar" || return 1
+  [ "$(wc -c < "$new.tar")" -le "$5" ] || { echo "it is larger than $(($5 / 1024 / 1024)) MB" >&2; return 1; }
+  tar -x -o -C "$new" -f "$new.tar" || return 1
+  rm -f "$new.tar"
+  [ "$(ls -A "$new")" = "$name" ] || { echo "the box sent something else" >&2; return 1; }
+  find "$new" ! -type f ! -type d ! -type l -exec rm -f {} +
+  find "$new" ! -type l \( -perm -4000 -o -perm -2000 -o -perm -1000 \) -exec chmod ug-s,-t {} +
+  : > "$4"
+  while IFS= read -r -d '' l; do
+    target="$(readlink "$l")"
+    harmless_link "${l#"$new/$name"}" "$target" && continue
+    printf '  %s -> %s\n' "${l#"$new"/}" "$target" | tr '\n' '?' | sed 's/?$//' >> "$4"; echo >> "$4"
+    rm -f "$l"
+  done < <(find "$new" -type l -print0)
+  [ -e "$new/$name" ] || [ -L "$new/$name" ] || { echo "it is a link: $(cat "$4")" >&2; return 1; }
+}
+
+# Does a link stay inside the copied folder? Only if it goes up at its start at most, and no further than that folder
+# (going up later on could pass through another link, and end up somewhere else)
+harmless_link() {  # harmless_link PATH TARGET    PATH: from the copied folder, like /a/b/link; empty for that itself
+  local rest="$2" up=0 above
+  case "$rest" in ''|/*) return 1 ;; esac
+  while case "$rest" in ..|../*) true ;; *) false ;; esac; do
+    rest="${rest#..}"; rest="${rest#/}"; up=$((up + 1))
+  done
+  case "/$rest/" in */../*) return 1 ;; esac
+  above="${1//[!\/]/}"
+  [ "$up" -lt "${#above}" ]
+}
+
 # ---------------------------------------------------------------- run / diff / apply
 # The working folder goes in as a copy, and only the diff comes back.
 #   1. Pass git archive HEAD (committed content only; no .git, no untracked files such as .env) to a new box
@@ -908,6 +1073,10 @@ cmd_run() {
     clean < "$rdir/log.raw" > "$rdir/log.txt"; rm -f "$rdir/log.raw"
     fetch 60 "$MAX_LOG" "$rdir/stream.jsonl" "$box" tail -c "$MAX_LOG" $h/stream.jsonl || true
     [ -s "$rdir/stream.jsonl" ] || rm -f "$rdir/stream.jsonl"
+    fetch 10 65536 "$rdir/answer.raw" "$box" head -c 65000 $h/answer || true
+    clean < "$rdir/answer.raw" > "$rdir/answer.txt"; rm -f "$rdir/answer.raw"
+    [ -s "$rdir/answer.txt" ] || rm -f "$rdir/answer.txt"
+    take_extras "$box" "$rdir"
     # Use the diff only if all of it arrived (half of one could still be applied, in part)
     if fetch 300 "$MAX_PATCH" "$rdir/changes.part" "$box" /usr/local/lib/sandux/export "$bc"; then
       mv "$rdir/changes.part" "$rdir/changes.patch"
@@ -943,11 +1112,25 @@ cmd_run() {
   cmd_diff "$id"
 }
 
+# Files that the run left in ~/out, apart from the diff (into DIR/out)
+take_extras() {  # take_extras BOX DIR
+  limited 10 ctr_exec "$1" bash -c '[ -d ~/out ] && [ ! -L ~/out ] && [ -n "$(ls -A ~/out)" ]' 2>/dev/null || return 0
+  if limited 300 take_tree "$1" /home/agent/out "$2/out.new" "$2/out.left" "$MAX_PATCH" 2>/dev/null; then
+    mv "$2/out.new/out" "$2/out"
+  else info "could not take the files that it left in ~/out (at most $((MAX_PATCH / 1024 / 1024)) MB)"; fi
+  rm -rf "$2/out.new" "$2/out.new.tar" "$2/out.left"
+}
+
+# The run named in the argument, or else the latest one of the repository you are in, or else the latest of all
 pick_run() {
-  local r="${1:-}"
+  local r="${1:-}" here d
   [ -d "$RUNS_DIR" ] || die "no runs yet"
   if [ -z "$r" ]; then
-    r=$(ls -1 "$RUNS_DIR" | tail -1)
+    here="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+    for d in "$RUNS_DIR"/*/; do
+      [ -z "$here" ] || [ "$(cat "$d/repo" 2>/dev/null)" != "$here" ] || r="$(basename "$d")"
+    done
+    [ -n "$r" ] || r=$(ls -1 "$RUNS_DIR" | tail -1)
     [ -n "$r" ] || die "no runs yet"
   fi
   case "$r" in *[!0-9-]*) die "no such run: $r" ;; esac
@@ -956,12 +1139,33 @@ pick_run() {
 }
 
 cmd_runs() {
-  local d t
-  [ -d "$RUNS_DIR" ] || { echo "no runs yet"; return; }
+  local d t s r
+  case "${1:-}" in
+    '') ;;
+    rm) shift; remove_runs "$@"; return ;;
+    *) die "usage: sandux runs   or   sandux runs rm RUN..." ;;
+  esac
+  [ -n "$(ls -A "$RUNS_DIR" 2>/dev/null)" ] || { echo "no runs yet"; return; }
+  printf '%-17s %-12s %-20s %s\n' RUN STATUS REPOSITORY TASK
   for d in "$RUNS_DIR"/*/; do
     [ -d "$d" ] || continue
     t="$(head -1 "$d/task" 2>/dev/null || true)"
-    printf '%-17s %-12s %s\n' "$(basename "$d")" "$(cat "$d/status" 2>/dev/null || echo ?)" "${t:0:60}"
+    s="$(cat "$d/status" 2>/dev/null || echo ?)"; [ ! -f "$d/applied" ] || s=applied
+    r="$(basename "$(cat "$d/repo" 2>/dev/null || echo ?)")"
+    printf '%-17s %-12s %-20s %s\n' "$(basename "$d")" "$s" "${r:0:20}" "${t:0:60}"
+  done
+}
+
+remove_runs() {
+  local r d
+  [ $# -ge 1 ] || die "usage: sandux runs rm RUN...  (see sandux runs)"
+  for r in "$@"; do pick_run "$r" >/dev/null; done      # check them all before deleting any
+  for r in "$@"; do
+    d="$RUNS_DIR/$r"
+    case "$(cat "$d/status" 2>/dev/null)" in
+      starting|running) ! ctr_running "$(cat "$d/box" 2>/dev/null || echo none)" || die "$r is still running" ;;
+    esac
+    rm -rf "${d:?}"; info "deleted the record of $r"
   done
 }
 
@@ -1088,13 +1292,30 @@ show_changes() {  # show_changes DIR
   done 3< "$dir/raw" 4< "$dir/num"
 }
 
-# A list and warnings to read before applying the diff. Fails if it cannot be examined (cmd_apply then refuses)
 cmd_diff() {
-  local rdir p t top base tmp ok=1
+  local rdir n
   rdir=$(pick_run "${1:-}")
+  if [ -s "$rdir/answer.txt" ]; then
+    echo "== What Claude said at the end"
+    head -40 "$rdir/answer.txt" | sed 's/^/  /'
+    [ "$(wc -l < "$rdir/answer.txt")" -le 40 ] || echo "  ... (the rest is in $rdir/answer.txt)"
+  fi
+  if [ -d "$rdir/out" ]; then
+    n=$(find "$rdir/out" ! -type d | wc -l | tr -d ' ')
+    echo "== Other files that it left ($n, in $rdir/out)"
+    (cd "$rdir/out" && find . ! -type d | sort | head -8 | sed 's/^\.\//  /' | clean)
+    [ "$n" -le 8 ] || echo "  ..."
+  fi
+  show_diff "$rdir"
+}
+
+# A list and warnings to read before applying the diff. Fails if it cannot be examined (cmd_apply then refuses)
+show_diff() {  # show_diff RUN_DIR
+  local rdir="$1" p t top base tmp ok=1
   p="$rdir/changes.patch"
   t="$(head -1 "$rdir/task" 2>/dev/null || true)"
-  echo "== $(basename "$rdir")  task: ${t:0:70}"
+  echo "== $(basename "$rdir")  repository: $(cat "$rdir/repo")$([ ! -f "$rdir/applied" ] || echo "  (applied $(cat "$rdir/applied"))")"
+  echo "   task: ${t:0:70}"
   if [ ! -f "$p" ]; then
     echo "The diff was not received (status: $(cat "$rdir/status" 2>/dev/null || echo ?))"; return 1
   fi
@@ -1136,7 +1357,7 @@ cmd_apply() {
   p="$rdir/changes.patch"
   [ -s "$p" ] || die "no changes in $(basename "$rdir")"
   top=$(cat "$rdir/repo"); base=$(cat "$rdir/base")
-  cmd_diff "$(basename "$rdir")" || die "the changes could not be checked; nothing was changed"
+  show_diff "$rdir" || die "the changes could not be checked; nothing was changed"
   echo
   if [ "$(git -C "$top" rev-parse HEAD)" != "$base" ]; then
     info "note: $top has moved on since this run started (the patch may not apply cleanly)"
@@ -1146,6 +1367,7 @@ cmd_apply() {
   local a; read -r a || a=""
   case "$a" in y|Y|yes) ;; *) echo "Not applied"; return 0 ;; esac
   git -C "$top" apply "$p" 2>&1 | clean >&2 || die "could not apply the patch (check with git status)"
+  date '+%F %T' > "$rdir/applied"
   echo "Applied (not committed yet; check with git diff)"
 }
 
@@ -1292,12 +1514,13 @@ case "$cmd" in
   view)     cmd_view "$@" ;;
   shell)    cmd_shell "$@" ;;
   logs)     cmd_logs "$@" ;;
+  cp)       cmd_cp "$@" ;;
   stop)     cmd_stop "$@" ;;
   reset)    cmd_reset "$@" ;;
   list|ls)  cmd_list ;;
   test-net) cmd_test_net "$@" ;;
   run)      cmd_run "$@" ;;
-  runs)     cmd_runs ;;
+  runs)     cmd_runs "$@" ;;
   diff)     cmd_diff "$@" ;;
   apply)    cmd_apply "$@" ;;
   version|--version) cmd_version ;;

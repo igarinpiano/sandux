@@ -18,7 +18,7 @@ ex() { "$CLI" exec --user agent "$box" "$@"; }
 for mode in dev research; do
   echo "### Start in $mode mode"
   # ftp_proxy: a marker, to check later that this machine's environment variables do not get into the box
-  out=$(ftp_proxy=http://sandux-leaktest:pw@127.0.0.1:9 "$S" start --mode "$mode" 2>&1) || { echo "$out"; ng "$mode: cannot start: $(printf '%s' "$out" | tail -1)"; continue; }
+  out=$(TZ=Pacific/Auckland ftp_proxy=http://sandux-leaktest:pw@127.0.0.1:9 "$S" start --mode "$mode" 2>&1) || { echo "$out"; ng "$mode: cannot start: $(printf '%s' "$out" | tail -1)"; continue; }
   box=$(printf '%s\n' "$out" | awk '/^box:/ {print $2}')
   port=$(printf '%s\n' "$out" | awk -F'[:/]' '/^screen:/ {print $6}')
   echo "$out"
@@ -77,6 +77,12 @@ for mode in dev research; do
     ex curl -sS -o /dev/null -w '%{redirect_url}' http://github.com/a?b 2>&1 | has '^https://github.com/a?b$' && ok "$mode: http:// is sent on to https://" || ng "$mode: http:// is not sent on to https://"
   fi
 
+  [[ $(ex date +%Z) = NZ[DS]T ]] && ok "$mode: the box goes by this machine's time zone" || ng "$mode: the box's time zone is $(ex date +%Z)"
+  v=$(ex sh -c 'cd "$(mktemp -d)" && echo "int main(){return 7;}" > a.c && gcc a.c && { ./a.out; test $? = 7; } && python3 -m venv v && v/bin/pip --version' 2>&1) &&
+    ok "$mode: there are a C compiler and Python's venv" || ng "$mode: the C compiler or Python's venv does not work: $v"
+  v=$(ex sh -c 'cd "$(mktemp -d)" && git init -q && git commit -q --allow-empty -m x && timeout 30 git ls-remote git@github.com:cli/cli HEAD' 2>&1) && [ ${#v} -gt 40 ] &&
+    ok "$mode: git commits, and takes git@github.com: addresses" || ng "$mode: git does not commit, or not take git@github.com: addresses: $v"
+
   v=$(ex claude --version 2>&1) && ok "$mode: Claude Code $v" || ng "$mode: claude does not work: $v"
   v=$(ex node --version 2>&1) && ok "$mode: Node.js $v" || ng "$mode: node does not work: $v"
   [ "$(ex /usr/bin/node --version 2>&1)" = "$v" ] && ok "$mode: the old Node.js is not used" || ng "$mode: /usr/bin/node is the old one"
@@ -111,6 +117,9 @@ for mode in dev research; do
     ex timeout 60 playwright-cli goto http://localhost:8000/recover.html 2>&1 | has 'URL: http://localhost:8000' &&
       ex timeout 60 playwright-cli eval 'document.scripts.length > 0 && !document.title.includes("Filtered")' 2>&1 | has '^true' &&
       ok "$mode: the browser opens a web app in the box (localhost)" || ng "$mode: the browser cannot open localhost"
+    ex timeout 60 sh -c '"$BROWSER" http://localhost:8000/recover.html#opened'; v=$(ex timeout 60 playwright-cli eval location.href 2>&1)
+    printf '%s\n' "$v" | has '#opened' && [ "$(ex ps -eo args= | grep '[/]usr/lib/chromium/chromium ' | grep -vc -- --type=)" = 1 ] &&
+      ok "$mode: links from programs open in the same browser" || ng "$mode: links from programs do not open in the same browser: $v"
     ex timeout 60 playwright-cli goto "$url" >/dev/null 2>&1
     t=$(ex timeout 60 playwright-cli eval "document.title" 2>&1 | tail -3)
     echo "      title: $t"
@@ -126,6 +135,15 @@ for mode in dev research; do
     "$CLI" exec "$box" sh -c 'tail -5 /tmp/xvnc.log /etc/sandux/run/novnc.log 2>/dev/null' | sed 's/^/      /'
   fi
 
+  if [ "$mode" = dev ]; then
+    w=$(mktemp -d); mkdir "$w/in"; echo one > "$w/in/a 日本.sh"; chmod +x "$w/in/a 日本.sh"; ln -s "a 日本.sh" "$w/in/l"
+    v=$("$S" cp "$w/in" "$box:" 2>&1 && ex sh -c 'test -x "/work/in/a 日本.sh" && echo two >> /work/in/l' 2>&1 && "$S" cp "$box:in" "$w/out" 2>&1) &&
+      [ "$(cat "$w/out/l")" = "one
+two" ] && [ -x "$w/out/a 日本.sh" ] && ok "$mode: cp copies a folder into the box and back" || ng "$mode: cp does not copy: $v"
+    "$S" cp "$w/in" "$box:" >/dev/null 2>&1 && ng "$mode: cp replaces what is in the box" || ok "$mode: cp does not replace what is in the box"
+    "$S" cp --force "$w/in" "$box:" >/dev/null 2>&1 && [ "$(ex cat /work/in/l)" = one ] && ok "$mode: cp --force does" || ng "$mode: cp --force does not replace what is in the box"
+    rm -rf "$w"
+  fi
   "$S" stop "$box" >/dev/null 2>&1 || true
 done
 
@@ -196,10 +214,15 @@ git -C "$repo" add README.md keep.txt .gitignore .gitattributes tests; git -C "$
 git -C "$repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm init
 out=$("$S" run --repo "$repo" --timeout 3 --command \
   'test ! -e .env && echo NOENV; echo new > new.txt; ln -s /etc/passwd link; chmod +x README.md; rm keep.txt
-   test -e tests/t.txt && echo HAVETESTS; echo v2 > ignored.cfg; touch .git/index.lock; printf "\033]0;x\007"' 2>&1)
+   test -e tests/t.txt && echo HAVETESTS; echo v2 > ignored.cfg; touch .git/index.lock; printf "\033]0;x\007"
+   echo "print(1)" > m.py; python3 -c "import m"; echo report > ~/out/report.txt; ln -s /etc/passwd ~/out/bad; sleep 600 & echo LAST' 2>&1)
 echo "$out" | tail -25
 run=$(echo "$out" | awk '/^run:/ {print $2}')
 p="${XDG_STATE_HOME:-$HOME/.local/state}/sandux/runs/$run/changes.patch"
+started=${run#*-}; took=$(( $(date +%s) - $(date -d "${run%%-*} ${started:0:2}:${started:2:2}:${started:4:2}" +%s) ))
+grep -q '^LAST' "$(dirname "$p")/log.txt" && [ "$took" -lt 60 ] && ok "run: it does not wait for what is left running in the background ($took s)" || ng "run: it waits for what is left running in the background ($took s)"
+[ "$(cat "$(dirname "$p")/out/report.txt")" = report ] && [ ! -L "$(dirname "$p")/out/bad" ] && ok "run: files in ~/out are taken as well" || ng "run: files in ~/out are not taken"
+grep -q pycache "$p" && ng "run: __pycache__ is in the diff" || ok "run: __pycache__ is not in the diff"
 grep -q NOENV "$(dirname "$p")/log.txt" && ok "run: .env (untracked) does not get into the box" || ng "run: .env got into the box"
 grep -q '^+++ b/new.txt' "$p" && ok "run: a new file is in the diff" || ng "run: a new file is not in the diff"
 grep -q '^deleted file mode' "$p" && ok "run: a deletion is in the diff" || ng "run: a deletion is not in the diff"
@@ -238,6 +261,7 @@ run=$(echo "$out" | awk '/^run:/ {print $2}')
 log="${XDG_STATE_HOME:-$HOME/.local/state}/sandux/runs/$run/log.txt"
 if grep -q '^== finished (' "$log" 2>/dev/null && echo "$out" | grep -q '^run: .*(done, exit'; then
   ok "run: it starts Claude Code, and notices when it ends"
+  echo "$out" | grep -q '^== What Claude said at the end' && ok "run: it shows the last message" || ng "run: it does not show the last message: $(echo "$out" | tail -5)"
 else
   ng "run: cannot tell whether Claude Code started: $(tail -3 "$log" 2>/dev/null | tr '\n' ' ' | cut -c1-300)"; echo "$out" | tail -8
 fi

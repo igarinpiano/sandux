@@ -31,6 +31,13 @@ if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ] && grep -qs mcpSe
   new=$(jq '.hasCompletedOnboarding = true' "$HOME/.claude.json") && printf '%s\n' "$new" > "$HOME/.claude.json"
 fi
 
+# Maven looks at neither the proxy variables nor Java's settings
+if [ "${SANDUX_MODE:-}" = dev ] && [ ! -e "$HOME/.m2/settings.xml" ]; then
+  mkdir -p "$HOME/.m2"
+  echo '<settings><proxies><proxy><id>sandux</id><active>true</active><protocol>https</protocol><host>127.0.0.1</host><port>3128</port></proxy></proxies></settings>' \
+    > "$HOME/.m2/settings.xml"
+fi
+
 # tmux for the work (Claude Code runs in it)
 if ! tmux has-session -t main 2>/dev/null; then
   tmux new-session -d -s main -c /work -x 200 -y 50
@@ -40,7 +47,8 @@ fi
 tmux set-option -w -t main:0 remain-on-exit on
 tmux set-hook -w -t main:0 pane-died respawn-pane
 
-# The taskbar at the bottom, to bring back minimized windows and a closed browser
+# The taskbar at the bottom, to bring back minimized windows and a closed browser, and to stop Claude
+rm -rf /tmp/sandux-desktop
 ( while true; do tint2 -c /etc/sandux/taskbar.conf >/dev/null 2>&1; sleep 1; done ) &
 
 # The terminal on the left. Open it again if it is closed

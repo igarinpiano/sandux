@@ -1,0 +1,38 @@
+#!/bin/bash
+# The Stop button in the taskbar, for when Claude uses the desktop (see image/sandux/desktop).
+#   desktop-control show    prints what the taskbar shows, whenever it changes (run by tint2)
+#   desktop-control press   the button was pressed: stop Claude, or let it use the desktop again (run by tint2)
+#   desktop-control idle    Claude has finished its turn (run by hooks in image/agent-home/.claude/settings.json)
+# Files:  active    "until when it counts as active (seconds), the tmux pane of that Claude Code", kept by desktop
+#         stopped   there while the desktop tools must do nothing
+dir=/tmp/sandux-desktop
+mkdir -p "$dir" && cd "$dir" || exit 1
+
+case "${1:-}" in
+  idle) rm -f active ;;
+  press)
+    if [ -e stopped ]; then
+      # The second click of a double click must not undo the first
+      [ $(($(date +%s) - $(stat -c %Y stopped))) -lt 2 ] || rm -f stopped
+    else
+      touch stopped
+      read -r _ pane 2>/dev/null < active || pane=""
+      rm -f active
+      [ -z "$pane" ] || tmux send-keys -t "$pane" Escape      # what stops Claude Code
+    fi ;;
+  show)
+    exec 3<> <(:)      # nothing ever comes out of this. A way to wait without starting a program each time
+    last="?"
+    while true; do
+      now=" "       # tint2 takes no notice of an empty line
+      if [ -e stopped ]; then
+        now='<span foreground="#ffd7d2">Claude is kept off the desktop</span>  <span background="#3a4358">  ▶ Allow again  </span>'
+      elif read -r until _ 2>/dev/null < active && [ "$until" -gt "$EPOCHSECONDS" ]; then
+        now='Claude is using the desktop  <span background="#c62828">  ■ Stop  </span>'
+      fi
+      [ "$now" = "$last" ] || { printf '%s\n' "$now" || exit; last="$now"; }
+      read -rt 0.4 -u 3
+    done ;;
+  *) sed -n '2,8p' "$0"; exit 2 ;;
+esac
+exit 0

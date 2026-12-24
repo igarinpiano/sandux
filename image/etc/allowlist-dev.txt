@@ -20,10 +20,12 @@ codeload.github.com
 .githubusercontent.com
 github.githubassets.com
 
-# Where packages come from
+# Where packages and languages come from
 registry.npmjs.org
+nodejs.org
 pypi.org
 files.pythonhosted.org
+releases.astral.sh
 crates.io
 index.crates.io
 static.crates.io
@@ -31,14 +33,91 @@ static.rust-lang.org
 sh.rustup.rs
 proxy.golang.org
 sum.golang.org
-nodejs.org
+dl.google.com
+rubygems.org
+index.rubygems.org
+repo.maven.apache.org
+repo1.maven.org
+archive.apache.org
+services.gradle.org
+plugins.gradle.org
+plugins-artifacts.gradle.org
+download.java.net
+api.foojay.io
+api.nuget.org
+builds.dotnet.microsoft.com
+dot.net
+deno.com
+dl.deno.land
+deno.land
+jsr.io
+npm.jsr.io
+ziglang.org
+
+# mise, which installs languages, and the keys with which it checks what it downloads
 mise.jdx.dev
 mise-versions.jdx.dev
+mise-java.jdx.dev
+tuf-repo-cdn.sigstore.dev
+tuf-repo.github.com
 
-# Official documentation
+# Official documentation. Search boxes in these pages often do not work: the search runs on yet another host.
+# Not here: sites where anyone can put up pages and see who reads them (*.github.io, *.readthedocs.io and so on)
+code.claude.com
+docs.claude.com
+docs.github.com
+git-scm.com
 developer.mozilla.org
+www.w3.org
+react.dev
+nextjs.org
+vuejs.org
+svelte.dev
+angular.dev
+astro.build
+docs.astro.build
+vite.dev
+vitest.dev
+jestjs.io
+eslint.org
+prettier.io
+playwright.dev
+tailwindcss.com
+www.typescriptlang.org
+docs.npmjs.com
+expressjs.com
+hono.dev
+bun.com
+docs.deno.com
 docs.python.org
+packaging.python.org
+docs.astral.sh
+docs.pytest.org
+docs.djangoproject.com
+flask.palletsprojects.com
+fastapi.tiangolo.com
+numpy.org
+pandas.pydata.org
 doc.rust-lang.org
 docs.rs
 go.dev
 pkg.go.dev
+docs.oracle.com
+kotlinlang.org
+docs.gradle.org
+maven.apache.org
+docs.ruby-lang.org
+guides.rubyonrails.org
+learn.microsoft.com
+www.postgresql.org
+sqlite.org
+www.sqlite.org
+docs.docker.com
+kubernetes.io
+
+# Fonts and libraries that these pages, and many web apps, load from elsewhere
+fonts.googleapis.com
+fonts.gstatic.com
+cdn.jsdelivr.net
+cdnjs.cloudflare.com
+static.djangoproject.com

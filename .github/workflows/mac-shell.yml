@@ -4,7 +4,7 @@ name: mac-shell
 on:
   workflow_dispatch:
   pull_request:
-    paths: ["install.sh", "bin/sandux", "tests/install.sh", "tests/diff.sh", "tests/faults.sh", ".github/workflows/mac-shell.yml"]
+    paths: ["install.sh", "bin/sandux", "tests/install.sh", "tests/diff.sh", "tests/faults.sh", "tests/cp.sh", ".github/workflows/mac-shell.yml"]
 
 permissions:
   contents: read
@@ -32,3 +32,6 @@ jobs:
       - name: test of what happens when something goes wrong
         if: always()
         run: SANDUX_TEST_BASH=/bin/bash /bin/bash tests/faults.sh
+      - name: test of copying files
+        if: always()
+        run: SANDUX_TEST_BASH=/bin/bash /bin/bash tests/cp.sh
