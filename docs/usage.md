@@ -36,6 +36,20 @@ sandux list                  # 一覧
 
 渡していないときは、箱の端末に出る URL を `c` → `Cmd+C` でコピーして**手元のブラウザ**で開き、出てきたコードを `Cmd+V` で貼ります。箱のブラウザでログインすると、その状態を箱の中の AI も使えてしまうので、箱の中では開かないようにしています。
 
+## Claude Code に箱を任せる
+
+箱の端末で、次のどちらかで起動すると、いちいち確認されずに作業が進みます。
+
+```sh
+claude --permission-mode auto            # 危なそうな操作は、別の AI が見て止める（使えるモデルなどに条件がある）
+claude --dangerously-skip-permissions    # ほとんど確認しない。箱の中だけで使う
+```
+
+- 初めての確認画面では「No, exit」が選ばれています。`↓` を押してから `Enter` で進みます
+- ブラウザの使い方（Playwright CLI のスキル）は、箱に最初から入っています。「ブラウザで開いて、動きを確かめて」のように頼めます。このスキルを使っている間、`playwright-cli` のコマンドは確認なしで動きます
+- 画面全体をマウスで操作する機能（computer use）は、Claude Code の CLI では macOS 専用なので、箱の中では使えません
+- 確認なしで動かすと、箱の中のもの（コード、Claude のログイン情報、箱のブラウザのログイン）は、悪意のあるページやコードを通じて持ち出されるおそれがあります。調査モード（`--mode research`）は送り先を制限しないので、特に気をつけてください。Claude Code の公式の説明: [許可のモード](https://code.claude.com/docs/en/permission-modes)、[コンテナで使うときの注意](https://code.claude.com/docs/en/devcontainer)
+
 ## 作業を任せる（`run` / `diff` / `apply`）
 
 ```sh

@@ -57,6 +57,9 @@ for mode in dev research; do
   v=$(ex node -e 'fetch("https://registry.npmjs.org/semver").then(r => console.log(r.status), e => console.log(e.cause?.code || e.message))' 2>&1)
   [ "$v" = 200 ] && ok "$mode: Node.js の fetch で、許可した行き先につながる" || ng "$mode: Node.js の fetch がつながらない: $v"
   v=$(ex playwright-cli --version 2>&1) && ok "$mode: playwright-cli $v" || ng "$mode: playwright-cli が動かない: $v"
+  # 鍵が偽物でも、起動したときの情報に、Claude Code が使えるスキルの一覧が出る
+  v=$(ex env -u CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY=sk-ant-dummy timeout 40 claude -p hi --output-format stream-json --verbose 2>&1 </dev/null) || true
+  printf '%s\n' "$v" | has '"skills":\[[^]]*"playwright-cli"' && ok "$mode: Claude Code がブラウザの使い方を知っている" || ng "$mode: Claude Code に playwright-cli のスキルがない: $(printf '%s' "$v" | head -c 300)"
   v=$(ex mise --version 2>&1) && ok "$mode: mise $v" || ng "$mode: mise が動かない: $v"
 
   # ブラウザ: 画面に出して（headed）、サンドボックスを有効にしたまま開けるか

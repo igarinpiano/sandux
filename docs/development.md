@@ -33,7 +33,7 @@ PR を出すと、CI が Docker（x86_64 / arm64）、Podman、Mac で同じこ�
 | --- | --- |
 | 土台 | `debian:trixie-slim`（ダイジェストで固定） |
 | AI | Claude Code（npm の `stable`。箱の中での自動更新は止め、イメージの作り直しで新しくする） |
-| ブラウザ | Debian の `chromium`。Playwright CLI（`playwright-cli`）から操作。サンドボックスは有効のまま |
+| ブラウザ | Debian の `chromium`。Playwright CLI（`playwright-cli`）から操作。使い方のスキルを `/home/agent/.claude/skills/` に入れてある。サンドボックスは有効のまま |
 | 画面 | TigerVNC（仮想画面）＋ openbox ＋ xterm（中で tmux）→ noVNC |
 | Node.js | 公式のイメージ（`node:current-trixie-slim`）から。作り直すたびに、いちばん新しい版になる |
 | 道具 | bash, git, curl, ripgrep, jq, tmux, mise（ほかの言語や、別の版の Node.js はプロジェクトごとに mise で） |
