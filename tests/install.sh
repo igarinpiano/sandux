@@ -139,9 +139,9 @@ if [ "${1:-}" = --uninstall ]; then
   src=org.opencontainers.image.source=https://github.com/igarinpiano/sandux
   mk "$src" sandux-old:1; mk who=other other-old:1; others="$(dangling who=other)"
   [ "$(dangling "$src")" -ge 1 ] && [ "$others" -ge 1 ] || ng "試験の用意: 名前の外れたイメージを作れない"
-  "$BIN" start --name utest >/dev/null 2>&1 || ng "名前付きの箱を起動できない"
+  out="$("$BIN" start --name utest 2>&1)" || ng "名前付きの箱を起動できない: $out"
   "$BIN" stop utest >/dev/null 2>&1
-  "$BIN" start >/dev/null 2>&1 || ng "使い捨ての箱を起動できない"
+  out="$("$BIN" start 2>&1)" || ng "使い捨ての箱を起動できない: $out"
   boxes() { "$CLI" ps -a --format '{{.Names}}' | grep -c '^sandux-' || true; }
   images() { "$CLI" image ls --format '{{.Repository}}:{{.Tag}}' | grep -cE 'sandux-uninstall-test:latest|ghcr.io/igarinpiano/sandux:' || true; }
 
