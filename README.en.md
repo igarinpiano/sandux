@@ -32,7 +32,7 @@ On Windows it should work inside Ubuntu on WSL2, but this has not been tested.
 
 ## Getting started
 
-**1. Install something to run the box.** On a Mac, download the file ending in `installer-signed.pkg` from the [Apple container releases](https://github.com/apple/container/releases/latest), install it, and run `container system start`. On Linux, install Docker or Podman.
+**1. Install something to run the box.** On a Mac, download the file ending in `installer-signed.pkg` from the [Apple container releases](https://github.com/apple/container/releases/latest), install it, and run `container system start`. When it asks whether to install the recommended kernel (about 700 MB), press `Enter`; boxes cannot run without it. On Linux, install Docker or Podman.
 
 **2. Install Sandux.** It needs no admin rights and does not touch your shell settings.
 

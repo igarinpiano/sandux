@@ -69,7 +69,8 @@ next_steps() {
   if [ "$(uname -s)" = Darwin ]; then
     if ! command -v container >/dev/null 2>&1; then
       echo "・箱を動かす Apple container が入っていません。次のページの「installer-signed.pkg」を入れてください"
-      echo "  （管理者のパスワードが要ります）。入れたら、container system start を実行します:"
+      echo "  （管理者のパスワードが要ります）。入れたら、container system start を実行します"
+      echo "  （カーネルを入れるか [Y/n] で聞かれたら、そのまま Enter を押します）:"
       echo "    https://github.com/apple/container/releases/latest"
     fi
   elif ! command -v docker >/dev/null 2>&1 && ! command -v podman >/dev/null 2>&1; then

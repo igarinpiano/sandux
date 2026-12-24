@@ -116,6 +116,22 @@ backend_up() {  # 「箱がない」と「Docker などが止まっていて分�
     *)     "$CLI" ps -q >/dev/null 2>&1 ;;
   esac
 }
+# Apple container が、箱を動かせる状態か。大きなものを取ってきたあとで失敗しないように、先に確かめる
+need_ready() {
+  [ "$BACKEND" = apple ] || return 0
+  backend_up || die "Apple container が動いていません。次を実行してから、やり直してください:
+    container system start"
+  # カーネル（Linux の中心部分）は、最初の container system start で n と答えると入らない。
+  # 置き場所が変わったなど、確かめられないときは止めずに進む
+  local root dir
+  root="$("$CLI" system status --format json 2>/dev/null | tr -d '\n' |
+    sed -n 's/.*"appRoot"[^"]*"\([^"]*\)".*/\1/p' | sed 's#\\/#/#g')"
+  dir="${root:-$HOME/Library/Application Support/com.apple.container}/kernels"
+  [ ! -d "$dir" ] || [ -e "$dir/default.kernel-arm64" ] ||
+    die "箱を動かすための Linux カーネルが、Apple container に入っていません。次を実行してから、やり直してください
+（約 700MB。GitHub から取ってきます。最初の一度だけです）:
+    container system kernel set --recommended"
+}
 ctr_list() {  # 名前の一覧（止まっているものも）
   case "$BACKEND" in
     apple) "$CLI" list --all --quiet 2>/dev/null | grep "^$PREFIX" || true ;;
@@ -323,6 +339,7 @@ BASE_TAG=sandux-base:latest
 cmd_build() {
   local pull="" base
   [ "${1:-}" = --pull ] && pull=1
+  need_ready
   info "building $IMAGE with $BACKEND"
   case "$BACKEND" in
     apple)
@@ -350,6 +367,7 @@ cmd_pull() {
   local tag="${1:-latest}" ref builder="" rc=0
   case "$tag" in *[!A-Za-z0-9_.-]*) die "bad tag: $tag" ;; esac
   ref="$REMOTE_IMAGE:$tag"
+  need_ready
   info "pulling $ref"
   case "$BACKEND" in
     # Apple container は、指定しないと使わない x86_64 の分まで取ってくることがある
@@ -382,6 +400,7 @@ cmd_start() {
     esac
   done
   case "$mode" in ''|dev|research) ;; *) die "--mode must be dev or research" ;; esac
+  need_ready
 
   local box sdir disposable=1
   if [ -n "$name" ]; then

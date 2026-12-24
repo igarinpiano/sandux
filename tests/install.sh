@@ -109,6 +109,35 @@ out="$(PATH="$w/fake:$PATH" SANDUX_BACKEND=docker "$B" "$here/bin/sandux" update
 check "入れずに使っているときは、新しくし方を伝える" has "$out" "git pull"
 rm -rf "$APP" "$BIN"
 
+echo "### Apple container の用意ができていないとき（container は偽物にして、呼ばれ方だけを見る）"
+mkdir "$w/apple"; K="$w/app root/kernels"; mkdir -p "$K"
+cat > "$w/apple/container" <<F
+#!/bin/sh
+echo "\$*" >> "$w/container.log"
+case "\$1 \$2" in
+  "list "*)        [ ! -e "$w/stopped" ] ;;
+  "system status") printf '{\n  "paths" : {\n    "appRoot" : "%s\\\\/"\n  }\n}\n' "\$(echo "$w/app root" | sed 's#/#\\\\/#g')" ;;
+  "builder status") echo running ;;
+esac
+F
+chmod +x "$w/apple/container"
+apple() { : > "$w/container.log"; PATH="$w/apple:$PATH" SANDUX_BACKEND=apple "$B" "$here/bin/sandux" "$@" 2>&1; }
+fetched() { grep -q '^image pull\|^build\|^run' "$w/container.log"; }
+touch "$w/stopped"
+for c in pull build start; do
+  out="$(apple $c)" && ng "$c: 止まっているのに進む"
+  if has "$out" "container system start" && ! fetched; then ok "$c: 止まっていたら、取ってくる前に動かし方を出す"; else ng "$c: 止まっているとき: $out"; fi
+done
+rm "$w/stopped"
+for c in pull build start; do
+  out="$(apple $c)" && ng "$c: カーネルがないのに進む"
+  if has "$out" "container system kernel set --recommended" && ! fetched; then ok "$c: カーネルがなければ、取ってくる前に入れ方を出す"; else ng "$c: カーネルがないとき: $out"; fi
+done
+touch "$K/vmlinux"; ln -s "$K/vmlinux" "$K/default.kernel-arm64"
+out="$(apple pull)"; check "pull: カーネルがあれば進む" fetched
+rm -r "$K"
+out="$(apple pull)"; check "pull: カーネルの置き場所が分からないときは、止めずに進む" fetched
+
 echo "### 断るべきとき"
 echo mine > "$BIN"
 "$B" "$here/install.sh" >/dev/null 2>&1 && ng "別の sandux を上書きする"
