@@ -7,7 +7,8 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 S="$here/bin/sandux"
 export SANDUX_BACKEND="${SANDUX_BACKEND:-docker}"   # never called, but set so that this runs on a machine without any
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+# (pwd -P: git goes by the real folder, and on macOS the usual temporary one is reached through a link)
+t=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$t"' EXIT
 export XDG_STATE_HOME="$t/state"
 run="$t/state/sandux/runs/20260101-000000"
 fails=0
