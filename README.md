@@ -23,7 +23,7 @@
 | --- | --- |
 | Mac | Apple シリコンの Mac、macOS 26 以降、[Apple container](https://github.com/apple/container) |
 | Linux | x86_64 か arm64、Docker か Podman（Podman は root なしでも動きます） |
-| 空き容量 | ダウンロードは約 620MB、イメージは約 2.3GB。作業用に、さらに数 GB の余裕を見てください |
+| 空き容量 | ダウンロードは約 700MB、イメージは約 2.3GB。作業用に、さらに数 GB の余裕を見てください |
 | Claude Code を使うとき | Claude のアカウントか、Anthropic の API キー |
 
 Windows では、WSL2 の Ubuntu の中で Linux と同じように動く想定ですが、まだ確かめていません。

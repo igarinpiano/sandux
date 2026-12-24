@@ -25,7 +25,7 @@ The name is Sandbox + Linux.
 | --- | --- |
 | Mac | Apple silicon, macOS 26 or later, and [Apple container](https://github.com/apple/container) |
 | Linux | x86_64 or arm64, with Docker or Podman (rootless Podman works) |
-| Disk space | About 620 MB to download and about 2.3 GB for the image, plus a few GB to work with |
+| Disk space | About 700 MB to download and about 2.3 GB for the image, plus a few GB to work with |
 | To use Claude Code | A Claude account or an Anthropic API key |
 
 On Windows it should work inside Ubuntu on WSL2, but this has not been tested.
