@@ -2,8 +2,7 @@
 
 **公開の Issue や PR には書かないでください。**
 
-このリポジトリの [Security タブの「Report a vulnerability」](https://github.com/igarinpiano/sandux/security/advisories/new) から、
-非公開で知らせてください。個人で開発しているので、返事に数日かかることがあります。
+このリポジトリの [Security タブの「Report a vulnerability」](https://github.com/igarinpiano/sandux/security/advisories/new) から、非公開で知らせてください。個人で開発しているので、返事に数日かかることがあります。
 
 ## 知らせてほしいもの
 
@@ -14,8 +13,7 @@
 - 箱の中から、手元のパソコンの端末やブラウザを操れる
 - API キーやトークンが、意図しない場所に残る
 
-版（`sandux version`）、環境（Mac / Linux、Apple container / Docker / Podman）、再現のしかたを書いてもらえると助かります。
-報告に、本物のキーやトークンを入れないでください。
+版（`sandux version`）、環境（Mac / Linux、Apple container / Docker / Podman）、再現のしかたを書いてもらえると助かります。報告に、本物のキーやトークンを入れないでください。
 
 ## 対象になる版
 
@@ -23,7 +21,6 @@
 
 ## すでに分かっている限界
 
-[安全のしくみ](docs/security.md) の「何を守るか、守れないか」に書いています。たとえば、箱の中に入れたキーを、AI が許可済みの行き先へ
-送ることは防げません。
+[安全のしくみ](docs/security.md) の「何を守るか、守れないか」に書いています。たとえば、箱の中に入れたキーを、AI が許可済みの行き先へ送ることは防げません。
 
 *To report a vulnerability, please use GitHub's private "Report a vulnerability" form linked above. English is welcome.*

@@ -10,9 +10,7 @@ bin/sandux build        # イメージを手元で作る
 bin/sandux              # 箱を起動する
 ```
 
-`bin/sandux` と `install.sh` は、**macOS 標準の古い bash（3.2）でも動く**ように書いています。連想配列や `${x,,}` は使えません。
-変数のすぐ後ろに日本語を続けるときは、`$x、` ではなく `${x}、` と書いてください（macOS の bash は、全角文字まで変数名だと
-思い込みます。CI で確かめています）。
+`bin/sandux` と `install.sh` は、**macOS 標準の古い bash（3.2）でも動く**ように書いています。連想配列や `${x,,}` は使えません。変数のすぐ後ろに日本語を続けるときは、`$x、` ではなく `${x}、` と書いてください（macOS の bash は、全角文字まで変数名だと思い込みます。CI で確かめています）。
 
 ## 確かめる
 
@@ -25,8 +23,7 @@ SANDUX_BACKEND=docker tests/clipboard.sh    # 画面のコピーと貼り付け�
 sandux test-net                             # 通信の遮断
 ```
 
-`tests/install.sh --uninstall`、`tests/lan.sh`、`tests/mac/run.sh` は、箱やイメージを消したり、ネットワークの設定や
-クリップボードを書き換えたりします。先頭の説明を読んでから使ってください。
+`tests/install.sh --uninstall`、`tests/lan.sh`、`tests/mac/run.sh` は、箱やイメージを消したり、ネットワークの設定やクリップボードを書き換えたりします。先頭の説明を読んでから使ってください。
 
 PR を出すと、CI が Docker（x86_64 / arm64）、Podman、Mac で同じことを確かめます。
 
@@ -41,9 +38,7 @@ PR を出すと、CI が Docker（x86_64 / arm64）、Podman、Mac で同じこ�
 | 道具 | bash, git, curl, ripgrep, jq, tmux, mise（言語はプロジェクトごとに mise で） |
 | 権限 | 一般ユーザー `agent`、`sudo` なし |
 
-Docker / Podman では、Chromium のサンドボックス（ユーザー名前空間）が既定の seccomp で止められるため、
-[`seccomp/chromium.json`](../seccomp/chromium.json) を使います。Docker の既定のプロファイルに、`clone` / `unshare` / `chroot` の
-許可だけを足したものです。Apple container は箱ごとに軽量な仮想マシンなので使いません。
+Docker / Podman では、Chromium のサンドボックス（ユーザー名前空間）が既定の seccomp で止められるため、[`seccomp/chromium.json`](../seccomp/chromium.json) を使います。Docker の既定のプロファイルに、`clone` / `unshare` / `chroot` の許可だけを足したものです。Apple container は箱ごとに軽量な仮想マシンなので使いません。
 
 ## ファイル
 
@@ -75,12 +70,9 @@ tests/lan.sh               グローバルアドレスを持つ家庭内LANの�
 
 ## イメージの配布
 
-[`publish.yml`](../.github/workflows/publish.yml) が、`main` が変わったときと毎週月曜にイメージを作り、x86_64 と arm64 の両方で
-動作確認と遮断の実測に通ったものだけを `ghcr.io/igarinpiano/sandux` に置きます。落ちたときは、前のイメージがそのまま残ります。
+[`publish.yml`](../.github/workflows/publish.yml) が、`main` が変わったときと毎週月曜にイメージを作り、x86_64 と arm64 の両方で動作確認と遮断の実測に通ったものだけを `ghcr.io/igarinpiano/sandux` に置きます。落ちたときは、前のイメージがそのまま残ります。
 
-**Claude Code は、自由に再配布できるソフトではないので、配るイメージに入れてはいけません。** `sandux pull` が、取ってきたイメージの
-上に、手元で npm から入れて仕上げます（[`Containerfile.claude`](../Containerfile.claude)）。`publish.yml` は、置く前に、
-入っていないことを確かめています。
+**Claude Code は、自由に再配布できるソフトではないので、配るイメージに入れてはいけません。** `sandux pull` が、取ってきたイメージの上に、手元で npm から入れて仕上げます（[`Containerfile.claude`](../Containerfile.claude)）。`publish.yml` は、置く前に、入っていないことを確かめています。
 
 ## これから
 
