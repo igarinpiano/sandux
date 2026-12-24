@@ -36,7 +36,7 @@ PR を出すと、CI が Docker（x86_64 / arm64）、Podman、Mac で同じこ�
 | 土台 | `debian:trixie-slim`（ダイジェストで固定） |
 | AI | Claude Code（npm の `stable`。箱の中での自動更新は止め、イメージの作り直しで新しくする） |
 | ブラウザ | Debian の `chromium`。Playwright CLI（`playwright-cli`）から操作。使い方のスキルを `/home/agent/.claude/skills/` に入れてある。サンドボックスは有効のまま |
-| 画面 | TigerVNC（仮想画面）＋ openbox ＋ xterm（中で tmux）→ noVNC |
+| 画面 | TigerVNC（仮想画面）＋ openbox（窓の配置）＋ tint2（タスクバー）＋ xterm（中で tmux）→ noVNC |
 | Node.js | 公式のイメージ（`node:current-trixie-slim`）から。作り直すたびに、いちばん新しい版になる |
 | 道具 | bash, git, `gh`（GitHub の配布元から）, curl, ripgrep, jq, tmux, mise（ほかの言語や、別の版の Node.js はプロジェクトごとに mise で） |
 | 権限 | 一般ユーザー `agent`、`sudo` なし |
@@ -59,9 +59,10 @@ image/sandux/prepare       渡されたコピーを広げ、差分の起点を�
 image/sandux/agent-run     sandux run の作業を箱の中で1回動かす
 image/sandux/export        箱の中の変更を差分として書き出す
 image/sandux/make-seccomp  vsock を止める seccomp フィルターを作る（イメージを作るときに使う）
-image/sandux/open-url      箱の中から URL を開くときに通す（Claude のログインは箱で開かない）
+image/sandux/open-url      箱の中から URL を開くときに通す（Claude と GitHub のログインは箱で開かない）
+image/sandux/open-browser  タスクバーの「Browser」。ブラウザを前に出すか、閉じていれば開く
 image/novnc/               画面（noVNC）に足すコピーと貼り付けのキー
-image/etc/                 許可リストと tinyproxy の設定
+image/etc/                 許可リストと、tinyproxy・窓の配置（openbox）・タスクバー（tint2）の設定
 .github/                   PR の確認（ci.yml）、イメージの自動ビルド（publish.yml）、依存の更新（dependabot.yml）
 tests/smoke.sh             イメージの動作確認（CI）
 tests/install.sh           入れる・新しくする・消すの確認（使い捨てのホームで試す）

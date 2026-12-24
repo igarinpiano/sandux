@@ -41,7 +41,7 @@ RUN apt-get update \
       libatomic1 \
       chromium fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji \
       tigervnc-standalone-server tigervnc-tools novnc python3-websockify \
-      openbox xterm x11-xserver-utils \
+      openbox tint2 wmctrl xterm x11-xserver-utils \
  && rm -rf /var/lib/apt/lists/* \
  && ! command -v sudo
 
@@ -108,9 +108,13 @@ COPY image/novnc/ /usr/share/novnc/app/
 RUN sed -i 's#^</head>#    <script type="module" src="app/sandux-clipboard.js"></script>\n</head>#' /usr/share/novnc/vnc.html \
  && sed -i '/^<head>/r /usr/share/novnc/app/recover.html' /usr/share/novnc/vnc.html \
  && grep -q sandux-clipboard.js /usr/share/novnc/vnc.html && grep -q sandux-reloads /usr/share/novnc/vnc.html
-# Open the terminal and the browser side by side
-RUN sed -i '/^<applications>$/r /etc/sandux/openbox-windows.xml' /etc/xdg/openbox/rc.xml \
- && grep -q 'class="Chromium\*"' /etc/xdg/openbox/rc.xml
+# Open the terminal and the browser side by side. Only one desktop: with the usual four, turning the wheel over the
+# background switches to an empty one, and all windows seem to be gone. The margin is the height of the taskbar
+RUN sed -i -e '/^<applications>$/r /etc/sandux/openbox-windows.xml' -e 's#<number>4</number>#<number>1</number>#' \
+      -e '/<margins>/,/<\/margins>/s#<bottom>0</bottom>#<bottom>24</bottom>#' /etc/xdg/openbox/rc.xml \
+ && cp /etc/sandux/openbox-menu.xml /etc/xdg/openbox/menu.xml \
+ && grep -q 'class="Chromium\*"' /etc/xdg/openbox/rc.xml && grep -q '<number>1</number>' /etc/xdg/openbox/rc.xml \
+ && grep -q '<bottom>24</bottom>' /etc/xdg/openbox/rc.xml
 # Remove setuid / setgid from everything (su, passwd and so on), so that nothing can become root even where no_new_privs is not set
 RUN chmod 0755 /usr/local/lib/sandux/* \
  && /usr/local/lib/sandux/make-seccomp > /etc/sandux/no-vsock.bpf \

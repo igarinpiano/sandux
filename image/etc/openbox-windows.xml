@@ -3,7 +3,7 @@
   <application class="XTerm" type="normal">
     <position force="yes"><x>0</x><y>0</y></position>
     <!-- The title bar comes on top of this height, so leave room for it -->
-    <size><width>50%</width><height>97%</height></size>
+    <size><width>50%</width><height>98%</height></size>
   </application>
   <application class="Chromium*" type="normal">
     <position force="yes"><x>-0</x><y>0</y></position>

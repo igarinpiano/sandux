@@ -1,0 +1,8 @@
+#!/bin/bash
+# Brings up the browser on the screen, minimized or not. If none is open, opens one, in the same way and with the same
+# state as when Claude Code does it in /work
+wmctrl -x -a chromium 2>/dev/null && exit
+# When its last window is closed, the browser itself goes on running. Open a tab in that one: "open" would replace it,
+# and with it what it remembers, such as logins
+cd /work || exit
+playwright-cli tab-new >/dev/null 2>&1 || exec playwright-cli open >/dev/null 2>&1

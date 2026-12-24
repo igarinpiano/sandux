@@ -74,11 +74,11 @@ for mode in dev research; do
     main=$("$CLI" exec "$box" ps -eo args= | grep -m1 '[/]usr/lib/chromium/chromium ' || true)
     case "$main" in *--no-sandbox*) ng "$mode: it runs with --no-sandbox" ;; *) ok "$mode: it runs without --no-sandbox" ;; esac
     case "$main" in *--headless*) ng "$mode: it runs headless (not on the screen)" ;; *) ok "$mode: it is on the screen (headed)" ;; esac
-    # Side by side, and nothing sticks out of the screen
+    # Side by side, and nothing sticks out of the screen or goes under the taskbar (24 pixels)
     g=$("$CLI" exec -i --user agent "$box" python3 - < "$here/tests/windows.py" 2>&1 | tr '\n' ' ')
     read -r _ sw sh _ l1 t1 r1 b1 _ l2 t2 r2 b2 rest <<< "$g"
-    [ "$l1 $t1" = "0 0" ] && [ "$r1" -le $((sw / 2)) ] && [ "$b1" -le "$sh" ] && [ "$b1" -gt $((sh * 9 / 10)) ] &&
-      [ "$l2 $t2 $r2 $b2" = "$((sw / 2)) 0 $sw $sh" ] && [ -z "$rest" ] &&
+    [ "$l1 $t1" = "0 0" ] && [ "$r1" -le $((sw / 2)) ] && [ "$b1" -le $((sh - 24)) ] && [ "$b1" -gt $((sh * 9 / 10)) ] &&
+      [ "$l2 $t2 $r2 $b2" = "$((sw / 2)) 0 $sw $((sh - 24))" ] && [ -z "$rest" ] &&
       ok "$mode: the terminal is on the left half and the browser on the right half ($g)" || ng "$mode: the windows overlap or stick out ($g)"
     "$CLI" exec -d --user agent "$box" python3 -m http.server --bind 127.0.0.1 -d /usr/share/novnc/app 8000; sleep 1
     ex timeout 60 playwright-cli goto http://localhost:8000/recover.html 2>&1 | has 'URL: http://localhost:8000' &&
@@ -116,6 +116,9 @@ ps=$("$CLI" exec "$box" ps -eo user:20,args)
 for c in Xvnc openbox xterm; do
   printf '%s\n' "$ps" | grep -q "^agent .*$c" && ok "$c runs after resuming" || ng "$c does not run after resuming"
 done
+# Ending the shell must not end the box (the box checks every 5 seconds whether tmux is still there)
+ex tmux send-keys -t main 'exit' Enter; sleep 7
+[ "$(ex tmux list-panes -t main -F '#{pane_dead}' 2>&1)" = 0 ] && ok "exit in the terminal starts a new shell, and does not stop the box" || ng "exit in the terminal stops the box"
 # The user's own browser opens the screen's page, so the AI must not be able to replace it
 printf '%s\n' "$ps" | grep -q '^sandux-web .*sandux/novnc' && ok "noVNC runs as a different user from agent" || ng "noVNC does not run as a different user"
 ex sh -c 'pkill -9 -f [s]andux/novnc; mkdir -p /tmp/w; echo EVIL > /tmp/w/vnc.html

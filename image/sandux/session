@@ -35,6 +35,12 @@ if ! tmux has-session -t main 2>/dev/null; then
   tmux new-session -d -s main -c /work -x 200 -y 50
   tmux send-keys -t main "clear; cat /usr/local/lib/sandux/welcome.txt" Enter
 fi
+# When the shell ends (exit or Ctrl+D), start a new one. Otherwise tmux would end, and the box with it
+tmux set-option -w -t main:0 remain-on-exit on
+tmux set-hook -w -t main:0 pane-died respawn-pane
+
+# The taskbar at the bottom, to bring back minimized windows and a closed browser
+( while true; do tint2 -c /etc/sandux/taskbar.conf >/dev/null 2>&1; sleep 1; done ) &
 
 # The terminal on the left. Open it again if it is closed
 (
