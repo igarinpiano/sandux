@@ -4,17 +4,25 @@
 # What is inside .git (hooks and settings) does not go into the diff
 #   export BASE_COMMIT   (the commit that bin/sandux recorded outside at the start)
 #
-# Does not use /work/.git, but compares with the copy that prepare kept, using a new index. That way neither settings
-# changed during the work nor an index.lock left by stopping halfway can keep the diff from being made
+# Uses neither /work/.git nor the settings of the copy that prepare kept (the AI can change both). A new, empty
+# repository only borrows the contents of that copy, so nothing changed during the work gets in the way
 set -euo pipefail
 base="${1:?usage: export BASE_COMMIT}"
 cd /work
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export GIT_DIR="$HOME/.sandux-run/base.git" GIT_WORK_TREE=/work GIT_INDEX_FILE="$tmp/index"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+case ${#base} in 64) format=sha256 ;; *) format=sha1 ;; esac
+git init -q --bare --template= --object-format=$format "$tmp/git"
+mkdir "$tmp/git/info"
+echo '* -text -eol -ident -filter -working-tree-encoding' > "$tmp/git/info/attributes"   # see prepare
+export GIT_DIR="$tmp/git" GIT_WORK_TREE=/work GIT_INDEX_FILE="$tmp/index"
+export GIT_ALTERNATE_OBJECT_DIRECTORIES="$HOME/.sandux-run/base.git/objects"
 git read-tree "$base"
 # Take the rest even if some files cannot be read. What did not go in is noted in export.err (and reported outside)
 git -c advice.addEmbeddedRepo=false add -A --ignore-errors >/dev/null 2>"$HOME/.sandux-run/export.err" || true
+# New files that .gitignore leaves out are not in the diff either. Note them, to be reported outside
+git ls-files -z --others --ignored --exclude-standard --directory 2>/dev/null | tr '\n\0' '?\n' \
+  > "$HOME/.sandux-run/ignored" || true
 git diff --cached --binary --no-color --no-ext-diff --no-textconv --no-renames \
   --src-prefix=a/ --dst-prefix=b/ "$base"

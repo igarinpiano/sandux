@@ -2,9 +2,9 @@
 # Finds out why the proxy with the allowlist could not reach a host (run as root, by sandux test-net).
 # Prints nothing if it never failed to
 log=/var/log/sandux/proxy.log
-grep -h 'Could not' "$log" 2>/dev/null | tail -3
-as_proxy() { setpriv --reuid=tinyproxy --clear-groups -- "$@"; }   # only this user can go out in dev mode
-for host in $(sed -n 's/.*Could not establish a connection to \([A-Za-z0-9.-]*\):.*/\1/p' "$log" 2>/dev/null | sort -u | tail -3); do
+grep -h ' FAIL ' "$log" 2>/dev/null | tail -3
+as_proxy() { setpriv --reuid=sandux-proxy --clear-groups -- "$@"; }   # only this user can go out in dev mode
+for host in $(sed -n 's/.* FAIL \([A-Za-z0-9._-]*\): .*/\1/p' "$log" 2>/dev/null | sort -u | tail -3); do
   for addr in $(as_proxy getent ahosts "$host" | awk '{print $1}' | sort -u); do
     if err=$(as_proxy timeout 5 bash -c "exec 3<>/dev/tcp/$addr/443" 2>&1); then err="connects"; else err="${err##*: }"; fi
     # This machine's DNS may answer with its own or a private address (relays on CI machines, ad-blocking DNS and so on).

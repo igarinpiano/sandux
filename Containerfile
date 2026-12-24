@@ -31,13 +31,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
     LC_ALL=C.UTF-8 \
     TZ=Asia/Tokyo
 
-# sudo is not installed (and the end of this file checks that it is not there).
-# tinyproxy does not start by itself. The entrypoint starts it after setting up the allowlist
+# sudo is not installed (and the end of this file checks that it is not there)
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl git ripgrep jq less tmux procps tini tzdata \
       nano vim-tiny unzip xz-utils \
-      nftables iproute2 tinyproxy \
+      nftables iproute2 \
       libatomic1 \
       chromium fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji \
       tigervnc-standalone-server tigervnc-tools novnc python3-websockify \
@@ -88,9 +87,10 @@ RUN before="$(date -u -d '3 days ago' +%FT%TZ)" \
       && echo "Chromium: $(chromium --version)"; } > /etc/sandux/versions \
  && cat /etc/sandux/versions /etc/sandux/claude-code.version && ! grep -q ': $' /etc/sandux/versions
 
-# An ordinary user for the AI (no sudo), and a separate user that runs noVNC (out of the AI's reach)
+# An ordinary user for the AI (no sudo), and separate users that run noVNC and the proxy (out of the AI's reach)
 RUN useradd --create-home --uid 1000 --shell /bin/bash agent \
  && useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin sandux-web \
+ && useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin sandux-proxy \
  && mkdir -p /work /etc/sandux/run /var/log/sandux \
  && chown agent:agent /work
 
@@ -108,6 +108,8 @@ COPY image/novnc/ /usr/share/novnc/app/
 RUN sed -i 's#^</head>#    <script type="module" src="app/sandux-clipboard.js"></script>\n</head>#' /usr/share/novnc/vnc.html \
  && sed -i '/^<head>/r /usr/share/novnc/app/recover.html' /usr/share/novnc/vnc.html \
  && grep -q sandux-clipboard.js /usr/share/novnc/vnc.html && grep -q sandux-reloads /usr/share/novnc/vnc.html
+# Chromium must not hide which site it connects to, or the proxy would refuse it (see image/sandux/proxy)
+RUN install -D -m 644 /etc/sandux/chromium-policy.json /etc/chromium/policies/managed/sandux.json
 # Open the terminal and the browser side by side. Only one desktop: with the usual four, turning the wheel over the
 # background switches to an empty one, and all windows seem to be gone. The margin is the height of the taskbar
 RUN sed -i -e '/^<applications>$/r /etc/sandux/openbox-windows.xml' -e 's#<number>4</number>#<number>1</number>#' \

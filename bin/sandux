@@ -110,6 +110,14 @@ ctr_running() {
     *)     [ "$("$CLI" inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ] ;;
   esac
 }
+# Has the box really stopped? One failed query (while Docker restarts, say) does not count
+ctr_gone() {
+  for _ in 1 2 3; do
+    ! ctr_running "$1" || return 1
+    sleep 1
+  done
+  backend_up
+}
 backend_up() {  # tells "there is no box" from "cannot tell, because Docker or the like is not running"
   case "$BACKEND" in
     apple) "$CLI" list --quiet >/dev/null 2>&1 ;;
@@ -150,25 +158,30 @@ ctr_remove() {
     *)     "$CLI" rm -f "$1" >/dev/null 2>&1 || true ;;
   esac
 }
-ctr_exec_it() {  # run interactively as the agent user
-  local box="$1"; shift
-  "$CLI" exec -it --user agent "$box" "$@"
+# Run a command in the box as the agent user, under the same restrictions as the box's own processes (the end of
+# image/sandux/entrypoint). exec itself applies none of them, and the AI can get at what runs as agent, so go in as
+# root and let go of everything before the command starts
+ctr_agent() {  # ctr_agent OPTIONS BOX COMMAND...
+  local opts="$1" box="$2"; shift 2
+  # shellcheck disable=SC2086  # OPTIONS may be empty
+  "$CLI" exec $opts --user root "$box" \
+    /usr/bin/env -u SANDUX_VNC_PASSWORD -u SANDUX_HOST_ADDRS HOME=/home/agent USER=agent LOGNAME=agent \
+    /usr/bin/setpriv --reuid=agent --regid=agent --init-groups --inh-caps=-all --ambient-caps=-all --bounding-set=-all \
+    --no-new-privs --seccomp-filter /etc/sandux/no-vsock.bpf -- "$@"
 }
-ctr_exec_in() {  # passes standard input to the box
-  local box="$1"; shift
-  "$CLI" exec -i --user agent "$box" "$@"
-}
-ctr_exec() {
-  local box="$1"; shift
-  "$CLI" exec --user agent "$box" "$@"
-}
+ctr_exec_it() { ctr_agent -it "$@"; }   # interactively
+ctr_exec_in() { ctr_agent -i "$@"; }    # passes standard input to the box
+ctr_exec()    { ctr_agent "" "$@"; }
 
 # ---------------------------------------------------------------- helpers
 # Text from a box goes through this before it reaches the terminal. Removes control characters (escape sequences
-# that drive the terminal) and Unicode characters that reorder text: the AI chooses file names and logs freely
+# that drive the terminal) and shows a ? for Unicode characters that do the same, reorder text or cannot be seen: the AI
+# chooses file names and logs freely. (Just removing those could join what is around them into a new one)
 clean() {
   LC_ALL=C tr -d '\000-\010\013-\037\177' |
-    LC_ALL=C sed -e $'s/\xc2[\x80-\x9f]//g' -e $'s/\xe2\x80[\x8b-\x8f\xa8-\xae]/?/g' -e $'s/\xe2\x81[\xa0-\xaf]/?/g'
+    LC_ALL=C sed -e $'s/\xc2[\x80-\x9f\xad]/?/g' -e $'s/\xe2\x80[\x8b-\x8f\xa8-\xae]/?/g' -e $'s/\xe2\x81[\xa0-\xaf]/?/g' \
+      -e $'s/\xd8\x9c/?/g' -e $'s/\xe1\x85[\x9f\xa0]/?/g' -e $'s/\xe1\xa0\x8e/?/g' -e $'s/\xe3\x85\xa4/?/g' \
+      -e $'s/\xef\xbb\xbf/?/g' -e $'s/\xef\xbe\xa0/?/g' -e $'s/\xf3\xa0[\x80-\xbf][\x80-\xbf]/?/g'
 }
 
 # limited SECONDS COMMAND... : stop it when the time is up (macOS has no timeout command).
@@ -196,6 +209,18 @@ fetch_pipe() {
   ctr_exec "$@" 2>/dev/null | head -c "$((max + 1))" > "$out"
 }
 
+# Only host names, as the box takes them: example.com, .example.com or *.example.com, separated by commas
+check_allow() {
+  local hosts h re='^([*]?[.])?[A-Za-z0-9-]+([.][A-Za-z0-9-]+)*$'
+  IFS=', ' read -r -a hosts <<<"${1//$'\n'/ }"
+  for h in "${hosts[@]+"${hosts[@]}"}"; do
+    [[ $h =~ $re ]] || die "bad --allow entry '$h': write only the name of the host, like example.com (or .example.com for its subdomains too)"
+  done
+}
+
+# Tells whether the key in the environment is the one a box was made with (a checksum, not the key)
+key_id() { printf '%s|%s' "${ANTHROPIC_API_KEY:-}" "${CLAUDE_CODE_OAUTH_TOKEN:-}" | cksum; }
+
 valid_name() { case "$1" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac; }
 
 port_in_use() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
@@ -213,6 +238,26 @@ take_port() {
   rmdir "$lock" 2>/dev/null || true
   [ -s "$sdir/port" ] || die "no free port between 6080 and 6180 (sandux list)"
 }
+
+# Only one sandux at a time may start a box of the same name. Otherwise two started together would take each other's
+# box for a failed start of their own, and wipe each other's password and port
+NAME_LOCK=""
+lock_name() {  # lock_name BOX
+  local lock="$STATE_DIR/$1.lock" pid told=""
+  mkdir -p "$STATE_DIR"
+  for _ in $(seq 240); do
+    if ( set -C; echo $$ > "$lock" ) 2>/dev/null; then NAME_LOCK="$lock"; return; fi
+    pid="$(cat "$lock" 2>/dev/null || true)"
+    # Left behind by one that was stopped halfway
+    if { [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; } || [ -n "$(find "$lock" -mmin +10 2>/dev/null)" ]; then
+      rm -f "$lock"; continue
+    fi
+    [ -n "$told" ] || { info "another sandux is starting $1; waiting for it"; told=1; }
+    sleep 0.5
+  done
+  die "another sandux is still starting $1. Try again later"
+}
+unlock_name() { [ -z "$NAME_LOCK" ] || rm -f "$NAME_LOCK"; NAME_LOCK=""; }
 
 # Delete a box and its state (password and so on), and make sure that it is gone
 remove_box() {
@@ -258,8 +303,9 @@ host_nets() {
           }
           return n + 0
         }
-        $1 == "inet"  { len = 32;  for (i = 3; i < NF; i++) if ($i == "netmask") len = bits($(i + 1)); print $2 "/" len }
-        $1 == "inet6" { len = 128; for (i = 3; i < NF; i++) if ($i == "prefixlen") len = $(i + 1); print $2 "/" len }'
+        # (BusyBox writes "inet addr:...", which is left to ip below)
+        $1 == "inet" && $2 ~ /^[0-9.]+$/ { len = 32;  for (i = 3; i < NF; i++) if ($i == "netmask") len = bits($(i + 1)); print $2 "/" len }
+        $1 == "inet6" && $2 != "addr:" { len = 128; for (i = 3; i < NF; i++) if ($i == "prefixlen") len = $(i + 1); print $2 "/" len }'
     fi
     if command -v ip >/dev/null 2>&1; then
       ip -o addr show 2>/dev/null | awk '{print $4}'
@@ -308,8 +354,8 @@ follow_network() {
   echo "$me" > "$sdir/follow"
   (
     trap '' HUP INT      # carry on when the terminal is closed or a run is stopped with Ctrl-C
-    while sleep 10 && [ "$(cat "$sdir/follow" 2>/dev/null)" = "$me" ] && ctr_running "$box"; do
-      sync_host_nets "$box" add
+    while sleep 10 && [ "$(cat "$sdir/follow" 2>/dev/null)" = "$me" ] && ! ctr_gone "$box"; do
+      ! ctr_running "$box" || sync_host_nets "$box" add
     done
   ) </dev/null >"$sdir/follow.log" 2>&1 &
 }
@@ -400,6 +446,7 @@ cmd_start() {
     esac
   done
   case "$mode" in ''|dev|research) ;; *) die "--mode must be dev or research" ;; esac
+  check_allow "$allow"
   need_ready
 
   local box sdir disposable=1
@@ -411,6 +458,7 @@ cmd_start() {
       tmp-*|nettest-*) [ -n "$internal" ] || die "names starting with tmp- or nettest- are reserved" ;;
     esac
     box="$PREFIX$name"; disposable=""; sdir="$(state "$box")"
+    lock_name "$box"
     if ctr_exists "$box"; then
       # A named box carries on where it was. Its mode and allowlist stay as they were when first started, so refuse a
       # different mode (so that nobody puts private code into a research box thinking that it is dev)
@@ -419,6 +467,9 @@ cmd_start() {
         die "$box was made in $cur mode, not $mode. Use another --name, or: sandux reset $name"
       [ -z "$allow$cpus$memory$ipv6" ] ||
         info "note: --allow / --cpus / --memory / --ipv6 do not change an existing box (sandux reset $name to remake it)"
+      [ -z "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || [ ! -f "$sdir/key-id" ] ||
+        [ "$(key_id)" = "$(cat "$sdir/key-id")" ] ||
+        info "note: $box keeps the key that it was made with, not the one that is set now (sandux reset $name to remake it)"
       if ctr_running "$box"; then
         info "$box is already running"
         sync_host_nets "$box"
@@ -429,6 +480,7 @@ cmd_start() {
         sync_host_nets "$box"
         wait_ready "$box" "$(cat "$sdir/port" 2>/dev/null)" || die "$box stopped during startup (see the log above)"
       fi
+      unlock_name
       follow_network "$box"
       cmd_view "$box"; return
     fi
@@ -452,6 +504,7 @@ cmd_start() {
   ( umask 077; printf '%s\n' "$pw" > "$sdir/vnc-password"
     printf 'SANDUX_VNC_PASSWORD=%s\n' "$pw" > "$sdir/env" )
   echo "$mode" > "$sdir/mode"
+  key_id > "$sdir/key-id"
   nets="$(host_nets)"
   printf '%s' "$nets" > "$sdir/host-nets"
 
@@ -502,6 +555,11 @@ cmd_start() {
     take_port "$sdir"; port="$(cat "$sdir/port")"
     "$CLI" run --detach --env-file "$sdir/env" --publish "127.0.0.1:$port:6080" "${args[@]}" "$IMAGE" \
       >/dev/null 2>"$sdir/run.err" && { started=1; break; }
+    # A box of that name appeared in the meantime (another user's, say). It is not ours, so leave it alone
+    if grep -qiE 'name.*already in use|container already exists' "$sdir/run.err"; then
+      clean < "$sdir/run.err" >&2; rm -rf "$sdir"
+      die "$box was made by something else just now. Use another --name"
+    fi
     # Right after we picked it, another program (such as another user's sandux) took the same port
     [ "$try" -lt 5 ] && grep -qiE 'already (allocated|in use)' "$sdir/run.err" || break
     ctr_remove "$box"; rm -f "$sdir/port"
@@ -512,6 +570,7 @@ cmd_start() {
     remove_box "$box" || true
     die "$box did not start (see the messages above)"
   fi
+  unlock_name
   prune_state
   follow_network "$box"
   cmd_view "$box"
@@ -597,7 +656,7 @@ cmd_test_net() {
   local lans=()
   while [ $# -gt 0 ]; do
     case "$1" in
-      --lan) lans+=("$2"); shift 2 ;;
+      --lan) [ $# -ge 2 ] || die "$1 needs a value"; lans+=("$2"); shift 2 ;;
       *) die "unknown option for test-net: $1" ;;
     esac
   done
@@ -695,7 +754,8 @@ MAX_PATCH=$((256 * 1024 * 1024))
 MAX_LOG=$((32 * 1024 * 1024))
 
 # Make a tar of a commit. Plain git archive leaves out files marked export-ignore in .gitattributes (kept out of
-# releases: tests/ and the like) and rewrites export-subst, so the box would differ from the original.
+# releases: tests/ and the like), rewrites export-subst, and converts line endings and Git LFS files, so the box would
+# differ from the original and its diff could not be applied (image/sandux/prepare does the same in the box).
 # Leave the repository alone, and go through a stand-in for it (linked contents) with only the settings replaced
 make_base_tar() {  # make_base_tar TOP COMMIT OUTPUT
   local common ov e rc=0
@@ -707,15 +767,17 @@ make_base_tar() {  # make_base_tar TOP COMMIT OUTPUT
   echo "$2" > "$ov/HEAD"
   mkdir "$ov/info"
   { cat "$common/info/attributes" 2>/dev/null || true
-    printf '\n* -export-ignore -export-subst\n'; } > "$ov/info/attributes"
+    printf '\n* -export-ignore -export-subst -text -eol -ident -filter -working-tree-encoding\n'; } > "$ov/info/attributes"
   ( cd "$1" && GIT_DIR="$ov" GIT_WORK_TREE="$1" git archive --format=tar "$2" ) > "$3" || rc=$?
   rm -rf "$ov"
   return "$rc"
 }
 
-# Leave no box holding a key if a run is stopped halfway
-RUN_KEEP=""
+# Leave no box holding a key, and no copy of the code, if a run is stopped halfway
+RUN_KEEP="" RUN_DIR=""
 cleanup_run() {
+  rm -f "$RUN_DIR/base.tar"
+  [ "$(cat "$RUN_DIR/status" 2>/dev/null)" != starting ] || echo not-started > "$RUN_DIR/status"
   [ -n "${LAST_BOX:-}" ] && ctr_exists "$LAST_BOX" || return 0
   if [ -n "$RUN_KEEP" ]; then info "keeping $LAST_BOX (sandux stop $LAST_BOX when done)"; return 0; fi
   info "removing $LAST_BOX"
@@ -748,6 +810,7 @@ cmd_run() {
   timeout=$((10#$timeout))
   [ "$timeout" -ge 1 ] || die "--timeout must be 1 or more"
   [[ $budget =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "--budget is US dollars (a number; 0 for no limit)"
+  check_allow "$allow"
   if [ -z "$command" ] && [ -z "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
     die "set ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN (claude setup-token) for Claude Code in the box"
   fi
@@ -758,6 +821,9 @@ cmd_run() {
   case ${#base} in 64) format=sha256 ;; *) format=sha1 ;; esac
   if [ -n "$(git -C "$top" status --porcelain)" ]; then
     info "note: uncommitted changes are NOT copied into the box (only the last commit is)"
+  fi
+  if git -C "$top" grep -qI 'filter=lfs' "$base" -- .gitattributes '*/.gitattributes' 2>/dev/null; then
+    info "note: this repository uses Git LFS. In the box, those files are only pointers, not their contents"
   fi
   mkdir -p "$RUNS_DIR"; chmod 700 "$STATE_DIR" "$RUNS_DIR"
   id="$(date +%Y%m%d-%H%M%S)"; rdir="$RUNS_DIR/$id"
@@ -771,11 +837,13 @@ cmd_run() {
   echo "$mode" > "$rdir/mode"
   echo starting > "$rdir/status"
   printf '%s\n' "${task:-$command}" > "$rdir/task"
-  make_base_tar "$top" "$base" "$rdir/base.tar" || die "could not copy the last commit of $top"
-
-  # Start a (disposable) box. From here on, delete it wherever we stop
+  # From here on, clean up wherever we stop
+  RUN_DIR="$rdir"
   trap cleanup_run EXIT
   trap 'exit 130' INT TERM HUP
+  make_base_tar "$top" "$base" "$rdir/base.tar" || die "could not copy the last commit of $top"
+
+  # Start a (disposable) box
   local sargs=(--mode "$mode")
   [ -n "$allow" ] && sargs+=(--allow "$allow")
   [ -n "$ipv6" ] && sargs+=(--ipv6)
@@ -811,7 +879,7 @@ cmd_run() {
   while :; do
     if limited 30 ctr_exec "$box" test -f /home/agent/.sandux-run/exit 2>/dev/null; then break; fi
     [ -z "$STOP" ] || { status=interrupted; break; }
-    if ! ctr_running "$box"; then status="box-stopped"; break; fi
+    if ctr_gone "$box"; then status="box-stopped"; break; fi
     if [ "$waited" -ge $((timeout * 60)) ]; then status=timeout; break; fi
     sleep 5 || true
     # Count the time that really passed. A big jump means that the machine was asleep, and does not count
@@ -847,6 +915,9 @@ cmd_run() {
       fetch 10 8192 "$rdir/missing.raw" "$box" head -c 8000 $h/export.err || true
       clean < "$rdir/missing.raw" > "$rdir/missing.txt"; rm -f "$rdir/missing.raw"
       [ -s "$rdir/missing.txt" ] || rm -f "$rdir/missing.txt"
+      fetch 10 8192 "$rdir/ignored.raw" "$box" head -c 8000 $h/ignored || true
+      clean < "$rdir/ignored.raw" > "$rdir/ignored.txt"; rm -f "$rdir/ignored.raw"
+      [ -s "$rdir/ignored.txt" ] || rm -f "$rdir/ignored.txt"
     else
       got=""; rm -f "$rdir/changes.part"
       echo "$status, no-changes-received" > "$rdir/status"
@@ -897,55 +968,84 @@ cmd_runs() {
 # Have the local git work out what applying the diff would do. It really applies it to a copy of the original commit
 # (a temporary index) and compares, so tricks in the patch cannot fool it. Changes neither repository nor folder.
 #   inspect_patch TOP COMMIT PATCH DIR
-#     -> DIR/raw (kinds of change and modes), DIR/num (line counts), DIR/links/N (target, if the Nth file is a link)
+#     -> DIR/raw (kinds of change and modes), DIR/num (line counts), DIR/links/N (target, if the Nth file is a link),
+#        DIR/found/ID.bin and .bidi (the contents with that id have binary data, or characters that reorder text)
 inspect_patch() (
   top="$1" base="$2" patch="$3" dir="$4"
   cd "$top" || exit 1
   GIT_ALTERNATE_OBJECT_DIRECTORIES="$(cd "$(git rev-parse --git-path objects)" && pwd -P)" || exit 1
   export GIT_ALTERNATE_OBJECT_DIRECTORIES
   export GIT_OBJECT_DIRECTORY="$dir/objects" GIT_INDEX_FILE="$dir/index"
-  mkdir -p "$dir/objects" "$dir/links"
+  mkdir -p "$dir/objects" "$dir/links" "$dir/found"
   g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
   g read-tree "$base" &&
     g apply --cached --whitespace=nowarn "$patch" &&
     g diff-index --cached --no-renames --no-abbrev --raw -z "$base" > "$dir/raw" &&
     g diff-index --cached --no-renames --no-ext-diff --no-textconv --numstat -z "$base" > "$dir/num" || exit 1
-  n=0
+  n=0; blobs=0; : > "$dir/blobs"
   while IFS= read -r -d '' meta && IFS= read -r -d '' _; do
     n=$((n + 1))
     read -r _ new _ sha _ <<<"$meta"
-    [ "$new" != 120000 ] || g cat-file blob "$sha" | head -c 500 | tr '\n' '?' > "$dir/links/$n" || exit 1
+    case "$new" in
+      100*) echo "$sha" >> "$dir/blobs"; blobs=$((blobs + 1)) ;;
+      120000) g cat-file blob "$sha" | head -c 4096 | tr '\n' '?' > "$dir/links/$n" || exit 1 ;;
+    esac
   done < "$dir/raw"
+  # Look into all new contents ourselves, in one go. What git calls binary depends on .gitattributes, which the diff may
+  # change, and on the first 8000 bytes. A line with a random word, not known to the box, comes before each file
+  mark="$(random_pw 20)"
+  seen="$(g cat-file --batch="$mark %(objectname)" < "$dir/blobs" | LC_ALL=C tr '\000\002' '\001\001' |
+    LC_ALL=C sed -e $'s/\xe2\x80[\xaa-\xae]/\x02/g' -e $'s/\xe2\x81[\xa6-\xa9]/\x02/g' |
+    LC_ALL=C awk -v mark="$mark" -v dir="$dir/found/" '
+      function found(kind) { if (!(id kind in done)) { done[id kind]; printf "" > (dir id kind); close(dir id kind) } }
+      $1 == mark { id = $2; n++; next }
+      index($0, "\001") { found(".bin") }
+      index($0, "\002") { found(".bidi") }
+      END { print n + 0 }')" || exit 1
+  [ "$seen" = "$blobs" ]
 )
 
 # Kinds of file to look out for. Case is ignored (as on a Mac's file system,
 # where MAKEFILE works in place of Makefile)
 file_warning() {  # file_warning PATH -> sets warn (empty if there is nothing to say)
-  local path="$1" f="${1##*/}"
+  local path="$1" f
   warn=""
+  # Letters that a Mac's file system takes for plain ones as well (a long s, the Kelvin sign, joined letters)
+  path="${path//$'\xc5\xbf'/s}"; path="${path//$'\xe2\x84\xaa'/k}"
+  path="${path//$'\xc3\x9f'/ss}"; path="${path//$'\xe1\xba\x9e'/ss}"
+  path="${path//$'\xef\xac\x80'/ff}"; path="${path//$'\xef\xac\x81'/fi}"; path="${path//$'\xef\xac\x82'/fl}"
+  path="${path//$'\xef\xac\x83'/ffi}"; path="${path//$'\xef\xac\x84'/ffl}"
+  path="${path//$'\xef\xac\x85'/st}"; path="${path//$'\xef\xac\x86'/st}"
+  f="${path##*/}"
   shopt -s nocasematch
   case "/$path" in
     */.git/*) warn="tries to change Git's own files" ;;
-    /.github/*|/.gitlab-ci.yml|/.circleci/*|/.gitea/*|/.forgejo/*|/.woodpecker/*|/azure-pipelines*.yml|/Jenkinsfile)
+    /.github/*|/.gitlab-ci.yml|/.circleci/*|/.gitea/*|/.forgejo/*|/.woodpecker/*|/azure-pipelines*.yml|/Jenkinsfile|\
+    /.travis.yml|/.drone.yml|/.cirrus.yml|/.appveyor.yml|/appveyor.yml|/bitbucket-pipelines.yml|/.buildkite/*|/.gitlab/*|\
+    */action.yml|*/action.yaml)
       warn="runs on a server, such as GitHub Actions" ;;
-    */.claude/*|*/.cursor/*|*/.codex/*|*/.gemini/*)
+    */.claude/*|*/.cursor/*|*/.codex/*|*/.gemini/*|*/.agents/*|*/.claude-plugin/*|*/.windsurf/*|*/.clinerules*|*/.roo/*|\
+    */.kiro/*|*/.opencode/*|*/.continue/*)
       warn="settings or instructions that your own AI agents read" ;;
-    */.vscode/*|*/.idea/*|*/.zed/*|*/.devcontainer/*|*/.husky/*|*/.mise/*|*/mise/config*.toml|*/.config/mise*)
+    */.vscode/*|*/.idea/*|*/.zed/*|*/.devcontainer/*|*/.husky/*|*/.githooks/*|*/.vim/*|*/.mise/*|*/mise/config*.toml|*/.config/mise*)
       warn="settings that tools read by themselves, for example when you open the folder" ;;
     */.cargo/*|*/gradle/wrapper/*|*/.yarn/*|*/.mvn/*|*/node_modules/*)
       warn="runs when you build or install" ;;
   esac
   [ -n "$warn" ] || case "$f" in
     .gitattributes|.gitmodules|.gitignore|.gitconfig) warn="Git settings" ;;
-    CLAUDE.md|CLAUDE.local.md|AGENTS.md|AGENTS.override.md|GEMINI.md|.mcp.json|.cursorrules|.windsurfrules|copilot-instructions.md)
+    CLAUDE.md|CLAUDE.local.md|AGENTS.md|AGENTS.override.md|GEMINI.md|SKILL.md|.mcp.json|opencode.json*|.aider*|.cursorrules|.windsurfrules|copilot-instructions.md)
       warn="settings or instructions that your own AI agents read" ;;
-    .envrc|.env|.env.*|mise.toml|mise.*.toml|.mise.toml|.mise.*.toml|.tool-versions|.pre-commit-config.yaml|lefthook.y*ml|.lefthook.y*ml|*.code-workspace|.vimrc|.exrc|.nvim.lua|.lldbinit|.gdbinit|.bashrc|.zshrc|.profile|.nvmrc)
+    .envrc|.env|.env.*|mise.toml|mise.*.toml|.mise.toml|.mise.*.toml|.tool-versions|.pre-commit-config.yaml|lefthook.y*ml|.lefthook.y*ml|*.code-workspace|.vimrc|.exrc|.nvim.lua|.lldbinit|.gdbinit|.bashrc|.zshrc|.profile|.nvmrc|\
+    .bash_profile|.bash_login|.zshenv|.zprofile|.zlogin|.inputrc|.nvimrc|.dir-locals.el|.curlrc|.wgetrc|.python-version|.ruby-version|.node-version|.lintstagedrc*|.huskyrc*)
       warn="settings that tools read by themselves, for example when you open the folder" ;;
     package.json|package-lock.json|npm-shrinkwrap.json|yarn.lock|pnpm-lock.yaml|pnpm-workspace.yaml|bun.lock*|bunfig.toml|.npmrc|.yarnrc*|.pnp.*|.pnpmfile.*|deno.json*|\
     Makefile|GNUmakefile|*.mk|CMakeLists.txt|*.cmake|meson.build|configure|justfile|.justfile|Taskfile.y*ml|Rakefile|Gemfile*|*.gemspec|\
     build.rs|Cargo.toml|Cargo.lock|rust-toolchain*|go.mod|go.sum|setup.py|setup.cfg|pyproject.toml|requirements*.txt|Pipfile*|poetry.lock|uv.lock|uv.toml|tox.ini|noxfile.py|conftest.py|*.pth|\
     *.gradle|*.gradle.kts|gradlew*|gradle.properties|mvnw*|pom.xml|composer.json|composer.lock|Podfile*|*.podspec|Package.swift|project.pbxproj|*.xcscheme|\
     Containerfile*|Dockerfile*|*.dockerfile|docker-compose*.y*ml|compose*.y*ml|flake.nix|flake.lock|shell.nix|default.nix|WORKSPACE*|MODULE.bazel|BUILD|BUILD.bazel|*.bzl|.bazelrc|\
+    Vagrantfile|Tiltfile|Brewfile|SConstruct|SConscript|wscript|build.xml|build.sbt|*.sln|*.slnx|*.csproj|*.fsproj|*.vbproj|*.props|*.targets|build.zig*|mix.exs|\
+    .mocharc*|.stylelintrc*|.pylintrc|pylintrc|pytest.ini|.pytest.ini|sitecustomize.py|usercustomize.py|.bazelversion|*.nix|*.tf|*.tfvars|\
     *.config.js|*.config.cjs|*.config.mjs|*.config.ts|*.config.cts|*.config.mts|.eslintrc*|.babelrc*|.prettierrc*|gulpfile.*|Gruntfile.*)
       warn="runs when you build, install or test" ;;
     *.sh|*.command|*.zsh|*.bash|*.fish|*.ps1|*.bat|*.cmd|*.applescript|*.scpt) warn="shell script" ;;
@@ -955,11 +1055,11 @@ file_warning() {  # file_warning PATH -> sets warn (empty if there is nothing to
 
 # From the results of inspect_patch, make the list (standard output) and the warnings (DIR/warn)
 show_changes() {  # show_changes DIR
-  local dir="$1" n=0 meta path old new st add del note warn
+  local dir="$1" n=0 meta path old new sha st add del note warn
   : > "$dir/warn"
   while IFS= read -r -d '' meta <&3 && IFS= read -r -d '' path <&3 && IFS=$'\t' read -r -d '' add del _ <&4; do
     n=$((n + 1))
-    read -r old new _ _ st <<<"$meta"; old="${old#:}"
+    read -r old new _ sha st <<<"$meta"; old="${old#:}"
     path="${path//$'\n'/?}"
     note=""
     w() { printf '  ! %s: %s\n' "$1" "${2:-$path}" >> "$dir/warn"; }
@@ -976,11 +1076,13 @@ show_changes() {  # show_changes DIR
       100755) if [ "$st" != A ] && [ "$old" = 100755 ]; then w "the contents of an executable file changed"
               else note="${note:+$note, }executable"; w "a new or newly executable file"; fi ;;
     esac
-    [ "$add" != - ] || [ "$new" = 000000 ] || w "binary file (its contents cannot be checked)"
     if [ "$new" != 000000 ]; then
-      file_warning "$path"
-      [ -z "$warn" ] || w "$warn"
+      if [ "$add" = - ] || [ -e "$dir/found/$sha.bin" ]; then w "binary file (its contents cannot be checked)"
+      elif [ -e "$dir/found/$sha.bidi" ]; then w "has characters that change the order of the text, so it may not be what it looks like"; fi
     fi
+    # Deleting such a file matters too (an .npmrc that turned scripts off, say)
+    file_warning "$path"
+    [ -z "$warn" ] || w "$warn$([ "$st" != D ] || echo " (deleted)")"
     if [ "$add" = - ]; then printf '  bin         %s%s\n' "$path" "${note:+  [$note]}"
     else printf '  +%-4s -%-4s %s%s\n' "$add" "$del" "$path" "${note:+  [$note]}"; fi
   done 3< "$dir/raw" 4< "$dir/num"
@@ -999,6 +1101,11 @@ cmd_diff() {
   if [ -s "$rdir/missing.txt" ]; then
     echo "-- ! Some things are not in the diff (messages from git in the box)"
     head -20 "$rdir/missing.txt" | sed 's/^/  /'
+  fi
+  if [ -s "$rdir/ignored.txt" ]; then
+    echo "-- New files that .gitignore keeps out of the diff"
+    head -10 "$rdir/ignored.txt" | sed 's/^/  /'
+    [ "$(wc -l < "$rdir/ignored.txt")" -le 10 ] || echo "  ... (the rest is in $rdir/ignored.txt)"
   fi
   if [ ! -s "$p" ]; then echo "No changes"; return 0; fi
 
@@ -1038,7 +1145,7 @@ cmd_apply() {
   printf 'Apply to %s? [y/N] ' "$top"
   local a; read -r a || a=""
   case "$a" in y|Y|yes) ;; *) echo "Not applied"; return 0 ;; esac
-  git -C "$top" apply "$p"
+  git -C "$top" apply "$p" 2>&1 | clean >&2 || die "could not apply the patch (check with git status)"
   echo "Applied (not committed yet; check with git diff)"
 }
 

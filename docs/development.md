@@ -58,15 +58,19 @@ image/sandux/nettest       箱の中から遮断を確かめる（sandux-nettest
 image/sandux/prepare       渡されたコピーを広げ、差分の起点を作る
 image/sandux/agent-run     sandux run の作業を箱の中で1回動かす
 image/sandux/export        箱の中の変更を差分として書き出す
-image/sandux/make-seccomp  vsock を止める seccomp フィルターを作る（イメージを作るときに使う）
+image/sandux/proxy         許可リスト付きプロキシ（開発モードの出口）
+image/sandux/make-seccomp  vsock などを止める seccomp フィルターを作る（イメージを作るときに使う）
 image/sandux/open-url      箱の中から URL を開くときに通す（Claude と GitHub のログインは箱で開かない）
 image/sandux/open-browser  タスクバーの「Browser」。ブラウザを前に出すか、閉じていれば開く
 image/novnc/               画面（noVNC）に足すコピーと貼り付けのキー
-image/etc/                 許可リストと、tinyproxy・窓の配置（openbox）・タスクバー（tint2）の設定
+image/etc/                 許可リストと、Chromium・窓の配置（openbox）・タスクバー（tint2）の設定
 .github/                   PR の確認（ci.yml）、イメージの自動ビルド（publish.yml）、依存の更新（dependabot.yml）
 tests/smoke.sh             イメージの動作確認（CI）
 tests/install.sh           入れる・新しくする・消すの確認（使い捨てのホームで試す）
 tests/diff.sh              diff / apply の確認（箱なしで動く）
+tests/faults.sh            Docker が一瞬答えない、同じ名前で同時に起動する、などの確認（箱なしで動く）
+tests/proxy.py             許可リスト付きプロキシの確認（箱なしで動く）
+tests/seccomp.py           seccomp フィルターの確認（箱なしで動く）
 tests/clipboard.sh         画面のコピーと貼り付けの確認（本物のブラウザで動かす）
 tests/mac/run.sh           同じことを Mac の Safari と Chrome で試す（GitHub の Mac 用。Mac のクリップボードを書き換える）
 tests/lan.sh               グローバルアドレスを持つ家庭内LANの機器に届かないことの確認（root が要る）

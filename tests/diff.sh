@@ -91,6 +91,52 @@ out=$("$S" diff 2>&1)
 hasnt "prints no escape characters to the terminal" $'\033'; hasnt "prints no C1 control characters to the terminal" $'\xc2\x9b'
 hasnt "prints no characters that reorder the text" $'\xe2\x80\xae'
 
+# Whatever is inside the diff, the warnings must still come
+echo ignore-scripts=true > "$repo/.npmrc"; gc add .npmrc; gc commit -qm npmrc
+work_patch '
+  rm .npmrc; echo "* diff" > .gitattributes; head -c 300 /dev/zero > zeros.dat
+  { yes text | head -5000; printf "\0"; } > late.dat; printf "a = 1 \342\200\256 # b\n" > order.py; echo plain > plain.txt
+  ln -s "$(printf "./%.0s" $(seq 260))../../.ssh/config" long
+  mkdir .v$(printf "\305\277")code; echo "{}" > .v$(printf "\305\277")code/tasks.json; echo x > Make$(printf "\357\254\201")le
+  n=$(printf "e\302\302\233\2331A.txt"); echo x > "$n"; echo x > "$(printf "a\357\273\277b\363\240\201\201c.txt")"' | new_run
+out=$("$S" diff 2>&1)
+has "warns when a file that protects you is deleted" "runs when you build, install or test (deleted): .npmrc"
+has "warns about a binary in spite of .gitattributes" "binary file (its contents cannot be checked): zeros.dat"
+has "warns about a binary that starts out as text" "binary file (its contents cannot be checked): late.dat"
+has "warns about text that is not in the order it seems" "may not be what it looks like: order.py"
+hasnt "does not warn about plain text" "! binary file (its contents cannot be checked): plain.txt"
+has "shows the end of a long link target" "../../.ssh/config"
+has "warns about .vscode written with a look-alike letter" "for example when you open the folder: .vſcode/tasks.json"
+has "warns about a Makefile written with joined letters" "runs when you build, install or test: Makeﬁle"
+hasnt "prints no C1 control characters hidden inside each other" $'\xc2\x9b'
+has "shows characters that cannot be seen" "a?b?c.txt"
+
+# Applying: git repeats lines with spaces at the end, and with them whatever else is in the line
+new_repo sha1
+work_patch 'printf "a\033]0;x\007 \n" > a.txt' | new_run
+out=$(echo y | "$S" apply 2>&1); hasnt "apply prints no escape characters to the terminal" $'\033'
+grep -q "$(printf '\033')" "$repo/a.txt" && ok "apply: the contents arrive unchanged" || ng "apply: the contents were changed"
+
+# Line endings that git converts: the copy for the box, and the diff from it, must fit the original commit.
+# This runs the box's own scripts, with only the folders changed
+echo "### Line endings"
+repo="$t/crlf"; git init -q "$repo"; printf 'one\r\ntwo\r\n' > "$repo/win.txt"; gc add .; gc commit -qm 1
+printf '* text=auto\n*.bat eol=crlf\n' > "$repo/.gitattributes"; printf 'a\nb\n' > "$repo/x.bat"; gc add .; gc commit -qm 2 2>/dev/null
+mkdir "$t/work" "$t/home"; head=$(git -C "$repo" rev-parse HEAD)
+for f in prepare export; do sed "s#/work#$t/work#g" "$here/image/sandux/$f" > "$t/$f"; done
+sed -n '/^make_base_tar() {/,/^}/p' "$S" > "$t/make_base_tar.sh"
+( . "$t/make_base_tar.sh"; make_base_tar "$repo" "$head" "$t/base.tar" )
+box_commit=$(HOME="$t/home" bash "$t/prepare" sha1 < "$t/base.tar" 2>/dev/null)
+printf 'one\r\nTWO\r\n' > "$t/work/win.txt"; printf 'a\nB\n' > "$t/work/x.bat"; mkdir "$t/work/out"; echo x > "$t/work/out/y"; echo /out > "$t/work/.gitignore"
+# Settings that someone in the box changed must have no effect
+git --git-dir="$t/home/.sandux-run/base.git" config core.fsmonitor "touch $t/ran; false"
+HOME="$t/home" bash "$t/export" "$box_commit" 2>/dev/null | new_run
+out=$(echo y | "$S" apply 2>&1)
+[ "$(od -c < "$repo/win.txt")" = "$(printf 'one\r\nTWO\r\n' | od -c)" ] && has "applies to files with other line endings" "Applied" || { ng "cannot apply to files with other line endings"; echo "$out" | tail -4; }
+[ ! -e "$t/ran" ] && ok "export does not go by the settings of the repository in the box" || ng "export runs what the repository's settings say"
+[ "$(cat "$t/home/.sandux-run/ignored")" = out/ ] && ok "export notes what .gitignore leaves out" || ng "export does not note what .gitignore leaves out"
+echo 'node_modules/' > "$run/ignored.txt"; out=$("$S" diff 2>&1); has "diff says what .gitignore left out" "node_modules/"
+
 refuse() {  # refuse DESCRIPTION : tries to apply the diff on standard input, and checks that it is refused
   new_run
   before=$(cd "$t" && find . -path ./state -prune -o -type f -exec cksum {} + | sort)

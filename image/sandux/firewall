@@ -8,7 +8,7 @@
 # - Never let anything out to private destinations, in any mode: the home LAN, the host itself, link-local, cloud
 #   metadata and so on (IPv4 and IPv6, and also when addressed directly by IP)
 # - research: free to go anywhere else on the internet
-# - dev:      only the proxy with the allowlist (the tinyproxy user) can go out.
+# - dev:      only the proxy with the allowlist (the sandux-proxy user) can go out.
 #             The AI (agent) cannot even use DNS directly; everything except the proxy is refused
 # - Nothing goes out over IPv6 in any mode (unless SANDUX_IPV6=1). Devices on a home LAN have global addresses in
 #   IPv6, so they are hard to tell from the internet
@@ -49,7 +49,7 @@ esac
 mode="${2:-}"
 case "$mode" in research|dev) ;; *) echo "firewall: unknown mode '$mode'" >&2; exit 2 ;; esac
 
-proxy_uid=$(id -u tinyproxy)
+proxy_uid=$(id -u sandux-proxy)
 web_uid=$(id -u sandux-web)
 
 # Name servers in /etc/resolv.conf (only DNS, port 53, is allowed; they often have private addresses)
@@ -75,7 +75,7 @@ if [ "$mode" = research ]; then
   final_accept="accept" # anywhere that is not private
 else
   dns_who="meta skuid $proxy_uid"
-  final_accept="meta skuid $proxy_uid tcp dport { 80, 443 } accept"
+  final_accept="meta skuid $proxy_uid tcp dport 443 accept"
 fi
 
 if [ "${SANDUX_IPV6:-}" = 1 ]; then ipv6_rule=""

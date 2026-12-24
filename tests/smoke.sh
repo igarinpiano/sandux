@@ -49,7 +49,33 @@ for mode in dev research; do
   ex sh -c '"$BROWSER" https://github.com/login/device' >/dev/null 2>&1 && ng "$mode: GitHub's login opens in the box's browser" || ok "$mode: GitHub's login does not open in the box's browser"
   curl -fs --noproxy '*' "http://127.0.0.1:$port/app/sandux-clipboard.js" | has clipboardPasteFrom && ok "$mode: the screen has the copy and paste keys" || ng "$mode: the screen does not have the copy and paste keys"
 
+  # Another website in the user's browser must not be able to connect to the screen
+  for origin in http://evil.example "http://127.0.0.1:$port" http://localhost:9999; do
+    code=$(curl -s --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}' -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+      -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Protocol: binary' -H "Origin: $origin" "http://127.0.0.1:$port/websockify")
+    want=101; [ "$origin" != http://evil.example ] || want=403
+    [ "$code" = "$want" ] && ok "$mode: a page from $origin gets $code from the screen" || ng "$mode: a page from $origin gets $code from the screen, not $want"
+  done
+
   curl -fsI --noproxy '*' "http://127.0.0.1:$port/vnc.html" | has -i '^cache-control: no-store' && ok "$mode: browsers do not cache the screen's page" || ng "$mode: browsers cache the screen's page (and would show the old one after an update)"
+
+  # Every process, sandux shell included, must be under the box's own system call filter (Docker's comes on top) and
+  # without any way to regain privileges
+  timeout 5 script -qec "$S shell $box" /dev/null </dev/null >/dev/null 2>&1 & sleep 2
+  free=$("$CLI" exec --user root "$box" bash -c 'self=$$; for p in /proc/[0-9]*; do
+      [ "${p#/proc/}" = $self ] || awk -v p="$p" '"'"'/^Name/ {n = $2} /^NoNewPrivs/ {a = $2} /^CapBnd/ {b = $2} /^Seccomp_filters/ {c = $2}
+        END {if (n != "" && (a != 1 || b !~ /^0+$/ || c < 1)) print n, a, b, c}'"'"' "$p/status" 2>/dev/null; done; true')
+  ps=$("$CLI" exec "$box" ps -eo user:20,args)
+  printf '%s\n' "$ps" | has '^agent .*tmux attach -t main' && [ -z "$(printf '%s\n' "$free" | grep -v -E '^(awk|bash) ')" ] &&
+    ok "$mode: no process has kept privileges or lacks the filter" || ng "$mode: processes with privileges or without the filter: $free"
+  [ "$(printf '%s\n' "$ps" | grep -c 'tmux attach -t main')" -ge 2 ] && ok "$mode: sandux shell connects" || ng "$mode: sandux shell does not connect"
+  ex sh -c 'cat /proc/1/environ $(pgrep tmux | sed "s#.*#/proc/&/environ#")' | tr '\0' '\n' | has '^SANDUX_\(HOST_ADDRS\|VNC_PASSWORD\)=' &&
+    ng "$mode: this machine's addresses are visible in the box" || ok "$mode: this machine's addresses are not visible in the box"
+  wait $! 2>/dev/null
+  if [ "$mode" = dev ]; then
+    printf '%s\n' "$ps" | has '^sandux-proxy .*sandux/proxy' && ok "$mode: the proxy runs as a user of its own" || ng "$mode: the proxy does not run as a user of its own"
+    ex curl -sS -o /dev/null -w '%{redirect_url}' http://github.com/a?b 2>&1 | has '^https://github.com/a?b$' && ok "$mode: http:// is sent on to https://" || ng "$mode: http:// is not sent on to https://"
+  fi
 
   v=$(ex claude --version 2>&1) && ok "$mode: Claude Code $v" || ng "$mode: claude does not work: $v"
   v=$(ex node --version 2>&1) && ok "$mode: Node.js $v" || ng "$mode: node does not work: $v"

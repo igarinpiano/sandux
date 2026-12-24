@@ -1,17 +1,29 @@
 #!/usr/bin/python3
-# websockify, which serves the screen (noVNC). Keeps browsers from caching the pages.
-# If told nothing, a browser takes the files' (old) dates to mean that they will not change for a while, and
-# keeps showing the old page from the same address even after sandux was updated
+# websockify, which serves the screen (noVNC), with two changes
+from urllib.parse import urlsplit
+
 from websockify import websocketproxy
 
 handler = websocketproxy.ProxyRequestHandler
 end_headers = handler.end_headers
 
 
+# 1. Keep browsers from caching the pages. If told nothing, a browser takes the files' (old) dates to mean that they
+#    will not change for a while, and keeps showing the old page from the same address even after sandux was updated
 def no_store(self):
     self.send_header("Cache-Control", "no-store")
     end_headers(self)
 
 
+# 2. Only sandux's own page may connect to the screen. Any website open in your browser can try to, and after a few
+#    wrong passwords the screen would shut you out as well. The port can differ (SSH forwarding), so it does not matter
+def own_page_only(self):
+    origin = self.headers.get("Origin")     # browsers always send it; other programs need not
+    if origin is not None and urlsplit(origin).hostname not in ("127.0.0.1", "localhost", "::1"):
+        self.send_error(403, "Open the screen at 127.0.0.1 or localhost")
+        raise self.CClose(1008, "not from sandux's own page")
+
+
 handler.end_headers = no_store
+handler.validate_connection = own_page_only
 websocketproxy.websockify_init()
