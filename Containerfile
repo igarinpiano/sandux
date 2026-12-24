@@ -41,9 +41,19 @@ RUN apt-get update \
       libatomic1 \
       chromium fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji \
       tigervnc-standalone-server tigervnc-tools novnc python3-websockify \
-      openbox xterm x11-xserver-utils \
+      openbox tint2 wmctrl xterm x11-xserver-utils \
  && rm -rf /var/lib/apt/lists/* \
  && ! command -v sudo
+
+# GitHub CLI, from GitHub's own package archive (Debian's is old). The package comes without its license, so add that
+RUN mkdir -p -m 755 /etc/apt/keyrings \
+ && curl -fsSL -o /etc/apt/keyrings/githubcli.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+ && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" \
+      > /etc/apt/sources.list.d/github-cli.list \
+ && apt-get update && apt-get install -y --no-install-recommends gh && rm -rf /var/lib/apt/lists/* \
+ && mkdir -p /usr/local/share/doc/gh \
+ && curl -fsSL -o /usr/local/share/doc/gh/LICENSE \
+      "https://raw.githubusercontent.com/cli/cli/v$(dpkg-query -W -f '${Version}' gh)/LICENSE"
 
 # Node.js and npm (node needs libatomic1)
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
@@ -74,6 +84,7 @@ RUN before="$(date -u -d '3 days ago' +%FT%TZ)" \
  && { echo "Node.js: $(node --version)" \
       && echo "Playwright CLI: $(playwright-cli --version)" \
       && echo "mise: $(mise --version 2>/dev/null)" \
+      && echo "GitHub CLI: $(gh --version | head -1)" \
       && echo "Chromium: $(chromium --version)"; } > /etc/sandux/versions \
  && cat /etc/sandux/versions /etc/sandux/claude-code.version && ! grep -q ': $' /etc/sandux/versions
 
@@ -97,6 +108,13 @@ COPY image/novnc/ /usr/share/novnc/app/
 RUN sed -i 's#^</head>#    <script type="module" src="app/sandux-clipboard.js"></script>\n</head>#' /usr/share/novnc/vnc.html \
  && sed -i '/^<head>/r /usr/share/novnc/app/recover.html' /usr/share/novnc/vnc.html \
  && grep -q sandux-clipboard.js /usr/share/novnc/vnc.html && grep -q sandux-reloads /usr/share/novnc/vnc.html
+# Open the terminal and the browser side by side. Only one desktop: with the usual four, turning the wheel over the
+# background switches to an empty one, and all windows seem to be gone. The margin is the height of the taskbar
+RUN sed -i -e '/^<applications>$/r /etc/sandux/openbox-windows.xml' -e 's#<number>4</number>#<number>1</number>#' \
+      -e '/<margins>/,/<\/margins>/s#<bottom>0</bottom>#<bottom>24</bottom>#' /etc/xdg/openbox/rc.xml \
+ && cp /etc/sandux/openbox-menu.xml /etc/xdg/openbox/menu.xml \
+ && grep -q 'class="Chromium\*"' /etc/xdg/openbox/rc.xml && grep -q '<number>1</number>' /etc/xdg/openbox/rc.xml \
+ && grep -q '<bottom>24</bottom>' /etc/xdg/openbox/rc.xml
 # Remove setuid / setgid from everything (su, passwd and so on), so that nothing can become root even where no_new_privs is not set
 RUN chmod 0755 /usr/local/lib/sandux/* \
  && /usr/local/lib/sandux/make-seccomp > /etc/sandux/no-vsock.bpf \
@@ -106,8 +124,13 @@ RUN chmod 0755 /usr/local/lib/sandux/* \
  && test -z "$(find / -xdev \( -perm -4000 -o -perm -2000 \) -type f)"
 
 # Turn off Claude Code's own updates (/usr/local belongs to root; it is updated by rebuilding the image)
-# Playwright CLI uses Debian's chromium, with the sandbox left on
+# Playwright CLI uses Debian's chromium, with the sandbox left on. PROXIED_LOOPBACK: let the browser open localhost in
+# dev mode too (Playwright sends even that through the proxy, which refuses it), to look at a web app made in the box
+# GitHub CLI: no update notices (it cannot update itself here), and no telemetry
 ENV DISABLE_AUTOUPDATER=1 \
+    GH_NO_UPDATE_NOTIFIER=1 \
+    GH_TELEMETRY=0 \
+    PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK=1 \
     PLAYWRIGHT_MCP_BROWSER=chromium \
     PLAYWRIGHT_MCP_EXECUTABLE_PATH=/usr/bin/chromium \
     PLAYWRIGHT_MCP_SANDBOX=true \

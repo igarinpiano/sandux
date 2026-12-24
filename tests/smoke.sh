@@ -46,6 +46,7 @@ for mode in dev research; do
 
   # Claude's login does not open in the box's browser (when that fails, Claude Code prints the URL)
   ex sh -c '"$BROWSER" https://claude.com/x' >/dev/null 2>&1 && ng "$mode: Claude's login opens in the box's browser" || ok "$mode: Claude's login does not open in the box's browser"
+  ex sh -c '"$BROWSER" https://github.com/login/device' >/dev/null 2>&1 && ng "$mode: GitHub's login opens in the box's browser" || ok "$mode: GitHub's login does not open in the box's browser"
   curl -fs --noproxy '*' "http://127.0.0.1:$port/app/sandux-clipboard.js" | has clipboardPasteFrom && ok "$mode: the screen has the copy and paste keys" || ng "$mode: the screen does not have the copy and paste keys"
 
   curl -fsI --noproxy '*' "http://127.0.0.1:$port/vnc.html" | has -i '^cache-control: no-store' && ok "$mode: browsers do not cache the screen's page" || ng "$mode: browsers cache the screen's page (and would show the old one after an update)"
@@ -62,6 +63,10 @@ for mode in dev research; do
   printf '%s\n' "$v" | has '"skills":\[[^]]*"playwright-cli"' && ok "$mode: Claude Code knows how to use the browser" || ng "$mode: Claude Code does not have the playwright-cli skill: $(printf '%s' "$v" | head -c 300)"
   v=$(ex mise --version 2>&1) && ok "$mode: mise $v" || ng "$mode: mise does not work: $v"
 
+  v=$(ex gh --version 2>&1) && ok "$mode: $(printf '%s' "$v" | head -1)" || ng "$mode: gh does not work: $v"
+  # Without a real token, being refused by GitHub shows that it got there
+  v=$(ex env GH_TOKEN=dummy timeout 30 gh api user 2>&1); printf '%s' "$v" | has 'Bad credentials' && ok "$mode: gh reaches GitHub" || ng "$mode: gh does not reach GitHub: $v"
+
   # The browser: does it open on the screen (headed), with its sandbox on?
   url=https://github.com/
   if r=$(ex timeout 90 playwright-cli open "$url" 2>&1); then
@@ -69,6 +74,17 @@ for mode in dev research; do
     main=$("$CLI" exec "$box" ps -eo args= | grep -m1 '[/]usr/lib/chromium/chromium ' || true)
     case "$main" in *--no-sandbox*) ng "$mode: it runs with --no-sandbox" ;; *) ok "$mode: it runs without --no-sandbox" ;; esac
     case "$main" in *--headless*) ng "$mode: it runs headless (not on the screen)" ;; *) ok "$mode: it is on the screen (headed)" ;; esac
+    # Side by side, and nothing sticks out of the screen or goes under the taskbar (24 pixels)
+    g=$("$CLI" exec -i --user agent "$box" python3 - < "$here/tests/windows.py" 2>&1 | tr '\n' ' ')
+    read -r _ sw sh _ l1 t1 r1 b1 _ l2 t2 r2 b2 rest <<< "$g"
+    [ "$l1 $t1" = "0 0" ] && [ "$r1" -le $((sw / 2)) ] && [ "$b1" -le $((sh - 24)) ] && [ "$b1" -gt $((sh * 9 / 10)) ] &&
+      [ "$l2 $t2 $r2 $b2" = "$((sw / 2)) 0 $sw $((sh - 24))" ] && [ -z "$rest" ] &&
+      ok "$mode: the terminal is on the left half and the browser on the right half ($g)" || ng "$mode: the windows overlap or stick out ($g)"
+    "$CLI" exec -d --user agent "$box" python3 -m http.server --bind 127.0.0.1 -d /usr/share/novnc/app 8000; sleep 1
+    ex timeout 60 playwright-cli goto http://localhost:8000/recover.html 2>&1 | has 'URL: http://localhost:8000' &&
+      ex timeout 60 playwright-cli eval 'document.scripts.length > 0 && !document.title.includes("Filtered")' 2>&1 | has '^true' &&
+      ok "$mode: the browser opens a web app in the box (localhost)" || ng "$mode: the browser cannot open localhost"
+    ex timeout 60 playwright-cli goto "$url" >/dev/null 2>&1
     t=$(ex timeout 60 playwright-cli eval "document.title" 2>&1 | tail -3)
     echo "      title: $t"
     ex timeout 30 playwright-cli close >/dev/null 2>&1 || true
@@ -100,6 +116,9 @@ ps=$("$CLI" exec "$box" ps -eo user:20,args)
 for c in Xvnc openbox xterm; do
   printf '%s\n' "$ps" | grep -q "^agent .*$c" && ok "$c runs after resuming" || ng "$c does not run after resuming"
 done
+# Ending the shell must not end the box (the box checks every 5 seconds whether tmux is still there)
+ex tmux send-keys -t main 'exit' Enter; sleep 7
+[ "$(ex tmux list-panes -t main -F '#{pane_dead}' 2>&1)" = 0 ] && ok "exit in the terminal starts a new shell, and does not stop the box" || ng "exit in the terminal stops the box"
 # The user's own browser opens the screen's page, so the AI must not be able to replace it
 printf '%s\n' "$ps" | grep -q '^sandux-web .*sandux/novnc' && ok "noVNC runs as a different user from agent" || ng "noVNC does not run as a different user"
 ex sh -c 'pkill -9 -f [s]andux/novnc; mkdir -p /tmp/w; echo EVIL > /tmp/w/vnc.html

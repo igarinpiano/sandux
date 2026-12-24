@@ -1,0 +1,11 @@
+  <!-- Terminal on the left half of the screen, browser on the right half. This is only where they open:
+       they can be moved afterwards, and double-clicking a title bar switches between full screen and back -->
+  <application class="XTerm" type="normal">
+    <position force="yes"><x>0</x><y>0</y></position>
+    <!-- The title bar comes on top of this height, so leave room for it -->
+    <size><width>50%</width><height>98%</height></size>
+  </application>
+  <application class="Chromium*" type="normal">
+    <position force="yes"><x>-0</x><y>0</y></position>
+    <size><width>50%</width><height>100%</height></size>
+  </application>

@@ -1,6 +1,6 @@
 # Every Monday morning, checks what is pinned to a version, and opens a pull request if there is a newer one. CI runs on it.
 #
-# What is not listed here (Debian packages such as Chromium, Node.js, Claude Code, Playwright CLI, mise) is not pinned;
+# What is not listed here (Debian packages such as Chromium, Node.js, Claude Code, Playwright CLI, mise, GitHub CLI) is not pinned;
 # the weekly automated build (publish.yml) updates it every time.
 version: 2
 

@@ -1,6 +1,7 @@
 // Tests copy and paste on the screen (noVNC) in a real browser. Called from tests/clipboard.sh
 //   node clipboard.cjs URL PASSWORD mac|other BOX
 const { execSync } = require('child_process');
+const { readFileSync } = require('fs');
 let pw_;
 try {
   pw_ = require('playwright-core');
@@ -177,6 +178,31 @@ const t = (n, ok, d) => {
   await p.waitForTimeout(900);
   await C();
   t('paste and copy work in the box\'s Chromium too', (await getClip()) === s2 + 'Z', await getClip());
+  // Windows that were minimized or closed can be brought back with the mouse alone
+  const frames = () =>
+    execSync(`${cli} exec -i --user agent ${box} python3 -`, { input: readFileSync(`${__dirname}/windows.py`) })
+      .toString()
+      .split('\n')
+      .filter((l) => l.startsWith('window'))
+      .map((l) => (l.startsWith('window 0 ') ? 'terminal' : 'browser'))
+      .join('+');
+  const press = async (x, y) => {
+    await p.mouse.click(X(x), Y(y), { delay: 60 });
+    await p.waitForTimeout(2500);
+    return frames();
+  };
+  // The notice about copying lies over the window buttons for a few seconds, and takes the click
+  await p.waitForFunction(([x, y]) => document.elementFromPoint(x, y)?.id !== 'noVNC_status', [X(1516), Y(20)]);
+  const shown = [await press(1516, 20), await press(40, 888)];
+  t(
+    'a minimized browser comes back, with its page',
+    shown.join() === 'terminal,terminal+browser' && windows().includes('SANDUX-TEST'),
+    shown,
+  );
+  shown.splice(0, 2, await press(755, 10), await press(200, 888));
+  t('a minimized terminal comes back from the taskbar', shown.join() === 'browser,terminal+browser', shown);
+  shown.splice(0, 2, await press(787, 10));
+  t('a closed terminal opens again', shown.join() === 'terminal+browser', shown);
   t('no errors on the page', err.length === 0, err);
   if (bad) await explain();
   await b.close();
