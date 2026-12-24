@@ -83,6 +83,12 @@ RUN useradd --create-home --uid 1000 --shell /bin/bash agent \
  && mkdir -p /work /etc/sandux/run /var/log/sandux \
  && chown agent:agent /work
 
+# Claude Code に、ブラウザの使い方（Playwright CLI に付いてくるスキル）を最初から覚えさせておく。
+# 所有者は、下でまとめて agent にする
+RUN mkdir /tmp/h && HOME=/tmp/h playwright-cli install --skills --global \
+ && test -s /tmp/h/.claude/skills/playwright-cli/SKILL.md \
+ && mkdir /home/agent/.claude && mv /tmp/h/.claude/skills /home/agent/.claude/ && rm -rf /tmp/h
+
 COPY image/etc/ /etc/sandux/
 COPY image/sandux/ /usr/local/lib/sandux/
 COPY image/agent-home/ /home/agent/
