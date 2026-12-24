@@ -38,7 +38,7 @@ PR を出すと、CI が Docker（x86_64 / arm64）、Podman、Mac で同じこ�
 | ブラウザ | Debian の `chromium`。Playwright CLI（`playwright-cli`）から操作。使い方のスキルを `/home/agent/.claude/skills/` に入れてある。サンドボックスは有効のまま |
 | 画面 | TigerVNC（仮想画面）＋ openbox ＋ xterm（中で tmux）→ noVNC |
 | Node.js | 公式のイメージ（`node:current-trixie-slim`）から。作り直すたびに、いちばん新しい版になる |
-| 道具 | bash, git, curl, ripgrep, jq, tmux, mise（ほかの言語や、別の版の Node.js はプロジェクトごとに mise で） |
+| 道具 | bash, git, `gh`（GitHub の配布元から）, curl, ripgrep, jq, tmux, mise（ほかの言語や、別の版の Node.js はプロジェクトごとに mise で） |
 | 権限 | 一般ユーザー `agent`、`sudo` なし |
 
 Docker / Podman では、Chromium のサンドボックス（ユーザー名前空間）が既定の seccomp で止められるため、[`seccomp/chromium.json`](../seccomp/chromium.json) を使います。Docker の既定のプロファイルに、`clone` / `unshare` / `chroot` の許可だけを足したものです。Apple container は箱ごとに軽量な仮想マシンなので使いません。
@@ -81,7 +81,7 @@ tests/lan.sh               グローバルアドレスを持つ家庭内LANの�
 
 | 何を | どうやって |
 | --- | --- |
-| Chromium などの Debian のパッケージ、Node.js、Claude Code、Playwright CLI、mise | 固定せず、毎週の自動ビルドがそのたびに新しくする。試験に通らなければ配らない |
+| Chromium などの Debian のパッケージ、Node.js、Claude Code、Playwright CLI、mise、GitHub CLI | 固定せず、毎週の自動ビルドがそのたびに新しくする。試験に通らなければ配らない |
 | 土台の Debian、試験で使う Playwright、GitHub Actions | 固定していて、[Dependabot](../.github/dependabot.yml) が毎週 PR で知らせる。CI に通ったものをマージする |
 
 Dependabot は、`FROM` に直に書いた版だけを読みます。`ARG` で渡す形にすると見つけられません。
