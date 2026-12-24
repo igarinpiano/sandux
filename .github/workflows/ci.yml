@@ -11,7 +11,7 @@ jobs:
   shellcheck:
     runs-on: ubuntu-24.04
     steps:
-      # このリポジトリは SHA-256 形式なので actions/checkout が使えない。手で取り出す
+      # This repository uses SHA-256, so actions/checkout does not work. Check it out by hand
       - name: checkout
         env:
           TOKEN: ${{ github.token }}
@@ -23,12 +23,12 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
       - run: shellcheck -S warning -s bash install.sh bin/sandux image/sandux/{agent-run,entrypoint,export,firewall,nettest,open-url,prepare,proxy-errors,session} tests/*.sh
-      # macOS の bash は、変数のすぐ後ろに全角文字があると、そこまで変数名だと思い込む（"$x、" ではなく "${x}、" と書く）
-      - name: variables next to Japanese text
+      # Right after a variable, macOS's bash takes non-ASCII characters for part of its name (write "${x}" rather than "$x" there)
+      - name: variables next to non-ASCII text
         run: |
           # shellcheck disable=SC2016
           if LC_ALL=C grep -nP '\$[A-Za-z_][A-Za-z0-9_]*[\x80-\xff]' install.sh bin/sandux image/sandux/* tests/*.sh tests/mac/*.sh; then
-            echo '::error::上の行は、macOS の bash で落ちます。${名前} と書いてください'; exit 1
+            echo '::error::the lines above fail in the bash of macOS. Write ${name} instead'; exit 1
           fi
       - name: diff / apply test
         run: tests/diff.sh
@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      # このリポジトリは SHA-256 形式なので actions/checkout が使えない。手で取り出す
+      # This repository uses SHA-256, so actions/checkout does not work. Check it out by hand
       - name: checkout
         env:
           TOKEN: ${{ github.token }}
@@ -63,7 +63,7 @@ jobs:
         run: |
           set -o pipefail
           SANDUX_NO_OPEN=1 SANDUX_BACKEND=docker bin/sandux test-net 2>&1 | tee nettest.log
-      # 画面のコピーと貼り付けを、ランナーに入っている Chrome で試す（arm64 には Chrome がない）
+      # Try copy and paste on the screen with the Chrome on the runner (there is no Chrome on arm64)
       - name: clipboard test
         if: always()
         env:
@@ -73,7 +73,7 @@ jobs:
           set -o pipefail
           npm ci --silent --ignore-scripts --no-fund --no-audit --prefix tests
           tests/clipboard.sh 2>&1 | tee clipboard.log
-      # 家庭内LANの機器は IPv6 ではグローバルアドレスを持つ。Docker の IPv6 を有効にして、それにも届かないか試す
+      # Devices on a home LAN have global addresses in IPv6. Turn on IPv6 in Docker, and test that those cannot be reached either
       - name: LAN test (IPv6)
         if: always()
         run: |
@@ -83,7 +83,7 @@ jobs:
           sudo install -m 0644 daemon.json /etc/docker/daemon.json
           sudo systemctl restart docker
           sudo tests/lan.sh 2>&1 | tee lan.log
-      # 箱とイメージを本当に消すので、ほかの試験が全部終わってから
+      # This really deletes boxes and images, so run it after all the other tests
       - name: install and uninstall test
         if: always()
         env:
@@ -94,14 +94,14 @@ jobs:
       - name: summary
         if: always()
         run: |
-          # 結果の行を注釈にも出す（ログを開かなくても見えるように）
+          # Show the result lines as annotations too (visible without opening the log)
           for f in smoke.log nettest.log clipboard.log lan.log install.log; do
             [ -f "$f" ] || continue
             grep -E '^(NG|SKIP) ' "$f" | while read -r line; do echo "::warning title=$f::$line"; done
             n_ok=$(grep -c '^OK ' "$f" || true); n_ng=$(grep -c '^NG ' "$f" || true)
             echo "::notice title=$f::OK $n_ok / NG $n_ng"
           done
-          # 失敗したときは、ログの最後の行も注釈に出す
+          # On failure, show the last lines of the log as annotations too
           if [ "${{ job.status }}" != success ]; then
             for f in *.log; do
               [ -f "$f" ] || continue
@@ -110,14 +110,14 @@ jobs:
           fi
           docker image ls sandux --format '::notice title=image size::{{.Size}}'
 
-  # Podman（root なしで動かす。VPS で Docker の代わりに使う場合）
+  # Podman (rootless, as when used in place of Docker on a VPS)
   podman:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       SANDUX_BACKEND: podman
     steps:
-      # このリポジトリは SHA-256 形式なので actions/checkout が使えない。手で取り出す
+      # This repository uses SHA-256, so actions/checkout does not work. Check it out by hand
       - name: checkout
         env:
           TOKEN: ${{ github.token }}
@@ -139,7 +139,7 @@ jobs:
         run: |
           set -o pipefail
           SANDUX_NO_OPEN=1 bin/sandux test-net 2>&1 | tee podman-nettest.log
-      # 箱とイメージを本当に消すので、ほかの試験が全部終わってから
+      # This really deletes boxes and images, so run it after all the other tests
       - name: install and uninstall test
         if: always()
         env:
@@ -156,7 +156,7 @@ jobs:
             n_ok=$(grep -c '^OK ' "$f" || true); n_ng=$(grep -c '^NG ' "$f" || true)
             echo "::notice title=$f::OK $n_ok / NG $n_ng"
           done
-          # 失敗したときは、ログの最後の行も注釈に出す
+          # On failure, show the last lines of the log as annotations too
           if [ "${{ job.status }}" != success ]; then
             for f in *.log; do
               [ -f "$f" ] || continue
@@ -164,14 +164,14 @@ jobs:
             done
           fi
 
-  # arm64（Apple silicon の Mac や arm の VPS 向け）。本物の arm64 で、x86_64 と同じ確認をする
+  # arm64 (for Apple silicon Macs and arm VPSes). The same tests as on x86_64, on real arm64
   arm64:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     env:
       SANDUX_BACKEND: docker
     steps:
-      # このリポジトリは SHA-256 形式なので actions/checkout が使えない。手で取り出す
+      # This repository uses SHA-256, so actions/checkout does not work. Check it out by hand
       - name: checkout
         env:
           TOKEN: ${{ github.token }}
@@ -202,7 +202,7 @@ jobs:
             n_ok=$(grep -c '^OK ' "$f" || true); n_ng=$(grep -c '^NG ' "$f" || true)
             echo "::notice title=$f::OK $n_ok / NG $n_ng"
           done
-          # 失敗したときは、ログの最後の行も注釈に出す
+          # On failure, show the last lines of the log as annotations too
           if [ "${{ job.status }}" != success ]; then
             for f in *.log; do
               [ -f "$f" ] || continue

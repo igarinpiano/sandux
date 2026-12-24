@@ -1,11 +1,11 @@
 #!/bin/bash
-# /work の変更を、最初に渡された内容との差分（git のパッチ）として標準出力に書く。
-# 新しく作ったファイル、消したファイル、実行権限、シンボリックリンク、バイナリも含む。
-# .git の中身（フックや設定）は差分に入らない
-#   export BASE_COMMIT   （外の bin/sandux が最初に記録したコミット）
+# Writes the changes in /work to standard output, as a diff (a git patch) from what was first passed in.
+# Includes new files, deleted files, executable bits, symbolic links and binaries.
+# What is inside .git (hooks and settings) does not go into the diff
+#   export BASE_COMMIT   (the commit that bin/sandux recorded outside at the start)
 #
-# /work/.git は使わず、prepare が取っておいた控えと、新しいインデックスで比べる。作業中の設定や、
-# 途中で止めたときに残る index.lock のせいで差分を作れなくなるのを防ぐ
+# Does not use /work/.git, but compares with the copy that prepare kept, using a new index. That way neither settings
+# changed during the work nor an index.lock left by stopping halfway can keep the diff from being made
 set -euo pipefail
 base="${1:?usage: export BASE_COMMIT}"
 cd /work
@@ -14,7 +14,7 @@ trap 'rm -rf "$tmp"' EXIT
 export GIT_DIR="$HOME/.sandux-run/base.git" GIT_WORK_TREE=/work GIT_INDEX_FILE="$tmp/index"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 git read-tree "$base"
-# 読めないファイルなどがあっても、残りは受け取る。入らなかったものは export.err に残す（外に知らせる）
+# Take the rest even if some files cannot be read. What did not go in is noted in export.err (and reported outside)
 git -c advice.addEmbeddedRepo=false add -A --ignore-errors >/dev/null 2>"$HOME/.sandux-run/export.err" || true
 git diff --cached --binary --no-color --no-ext-diff --no-textconv --no-renames \
   --src-prefix=a/ --dst-prefix=b/ "$base"

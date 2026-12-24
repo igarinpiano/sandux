@@ -1,10 +1,10 @@
 #!/bin/bash
-# イメージの動作確認（Linux + Docker で実行。CI でも使う）
-#   tests/smoke.sh            イメージは sandux:latest（SANDUX_IMAGE で変更可）
-# 結果は「OK/NG ...」の行で出す。NG があれば終了コード 1
+# Tests of the image (runs on Linux + Docker; also used in CI)
+#   tests/smoke.sh            tests sandux:latest (change with SANDUX_IMAGE)
+# Prints the results as "OK/NG ..." lines. Exits with 1 if there is any NG
 set -uo pipefail
-# 全部受け取ってから探す。「… | grep -q」は、見つけた瞬間に読むのをやめるので、書く側（curl など）が失敗し、
-# pipefail のもとでは「見つからなかった」ことになってしまう
+# Read everything before searching. "... | grep -q" stops reading as soon as it finds a match, so the writer (curl and
+# so on) fails, and with pipefail that would count as "not found"
 has() { local text; text=$(cat); grep -q "$@" <<< "$text"; }
 here="$(cd "$(dirname "$0")/.." && pwd)"
 S="$here/bin/sandux"
@@ -16,65 +16,65 @@ ng() { echo "NG    $*"; fails=$((fails + 1)); }
 ex() { "$CLI" exec --user agent "$box" "$@"; }
 
 for mode in dev research; do
-  echo "### $mode モードで起動"
-  # ftp_proxy: この機械の環境変数が箱に渡らないことを、あとで確かめるための目印
-  out=$(ftp_proxy=http://sandux-leaktest:pw@127.0.0.1:9 "$S" start --mode "$mode" 2>&1) || { echo "$out"; ng "$mode: 起動できない: $(printf '%s' "$out" | tail -1)"; continue; }
+  echo "### Start in $mode mode"
+  # ftp_proxy: a marker, to check later that this machine's environment variables do not get into the box
+  out=$(ftp_proxy=http://sandux-leaktest:pw@127.0.0.1:9 "$S" start --mode "$mode" 2>&1) || { echo "$out"; ng "$mode: cannot start: $(printf '%s' "$out" | tail -1)"; continue; }
   box=$(printf '%s\n' "$out" | awk '/^box:/ {print $2}')
   port=$(printf '%s\n' "$out" | awk -F'[:/]' '/^screen:/ {print $6}')
   echo "$out"
-  # start が戻ったら（ブラウザが開いたら）、左の端末がもう使える
-  [ -n "$(ex tmux list-clients -t main 2>/dev/null)" ] && ok "$mode: 起動したら、すぐ端末が使える" || ng "$mode: 起動したのに、端末がまだ使えない"
+  # When start returns (and the browser opens), the terminal on the left is already usable
+  [ -n "$(ex tmux list-clients -t main 2>/dev/null)" ] && ok "$mode: the terminal is usable as soon as it has started" || ng "$mode: it has started, but the terminal is not usable yet"
 
   code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/vnc.html")
-  [ "$code" = 200 ] && ok "$mode: noVNC の画面が開く" || ng "$mode: noVNC が $code を返した"
+  [ "$code" = 200 ] && ok "$mode: the noVNC screen opens" || ng "$mode: noVNC returned $code"
 
-  # 画面は 127.0.0.1 だけで公開
+  # The screen is published only on 127.0.0.1
   bind=$("$CLI" port "$box" 6080/tcp | head -1)
-  case "$bind" in 127.0.0.1:*) ok "$mode: 画面はローカルだけで公開 ($bind)" ;; *) ng "$mode: 画面の公開先 $bind" ;; esac
+  case "$bind" in 127.0.0.1:*) ok "$mode: the screen is published only locally ($bind)" ;; *) ng "$mode: the screen is published on $bind" ;; esac
 
-  # root のプロセスが残っていないか
+  # Are any root processes left?
   roots=$("$CLI" exec "$box" ps -eo user=,comm= | awk '$1 == "root" && $2 != "ps"' | wc -l)
-  [ "$roots" = 0 ] && ok "$mode: root のプロセスが残っていない" || { ng "$mode: root のプロセスがある"; "$CLI" exec "$box" ps -eo user,pid,args; }
+  [ "$roots" = 0 ] && ok "$mode: no root processes are left" || { ng "$mode: there are root processes"; "$CLI" exec "$box" ps -eo user,pid,args; }
 
-  # この機械の /etc/hosts（社内のサーバーの名前など）が箱に写っていないか
+  # Did this machine's /etc/hosts (names of internal servers and so on) get into the box?
   names=$(awk '$1 !~ /^(#|127\.|::1$|fe00|ff0)/ && NF > 1 {print $2}' /etc/hosts); leak=""
   for h in $names; do ex grep -qwF -- "$h" /etc/hosts && leak="$leak $h"; done
-  ex test -r /etc/hosts || leak=" （箱の /etc/hosts を読めず、確かめられない）"
-  [ -z "$leak" ] && ok "$mode: この機械の /etc/hosts は箱に写らない (${names:+$(echo $names | cut -c1-80)})" || ng "$mode: この機械の /etc/hosts が箱に写っている:$leak"
-  ex env | has sandux-leaktest && ng "$mode: この機械のプロキシの環境変数が箱に渡っている" || ok "$mode: この機械のプロキシの環境変数は箱に渡らない"
-  ex getent hosts localhost >/dev/null && ok "$mode: localhost を引ける" || ng "$mode: localhost を引けない"
+  ex test -r /etc/hosts || leak=" (cannot read the box's /etc/hosts, so this cannot be checked)"
+  [ -z "$leak" ] && ok "$mode: this machine's /etc/hosts does not get into the box (${names:+$(echo $names | cut -c1-80)})" || ng "$mode: this machine's /etc/hosts is in the box:$leak"
+  ex env | has sandux-leaktest && ng "$mode: this machine's proxy variables are in the box" || ok "$mode: this machine's proxy variables do not get into the box"
+  ex getent hosts localhost >/dev/null && ok "$mode: localhost can be looked up" || ng "$mode: localhost cannot be looked up"
 
-  # Claude のログインは箱のブラウザで開かない（失敗を返すと、Claude Code が URL を端末に出す）
-  ex sh -c '"$BROWSER" https://claude.com/x' >/dev/null 2>&1 && ng "$mode: Claude のログインを箱のブラウザで開いてしまう" || ok "$mode: Claude のログインを箱のブラウザで開かない"
-  curl -fs --noproxy '*' "http://127.0.0.1:$port/app/sandux-clipboard.js" | has clipboardPasteFrom && ok "$mode: 画面にコピーと貼り付けのキーがある" || ng "$mode: 画面にコピーと貼り付けのキーがない"
+  # Claude's login does not open in the box's browser (when that fails, Claude Code prints the URL)
+  ex sh -c '"$BROWSER" https://claude.com/x' >/dev/null 2>&1 && ng "$mode: Claude's login opens in the box's browser" || ok "$mode: Claude's login does not open in the box's browser"
+  curl -fs --noproxy '*' "http://127.0.0.1:$port/app/sandux-clipboard.js" | has clipboardPasteFrom && ok "$mode: the screen has the copy and paste keys" || ng "$mode: the screen does not have the copy and paste keys"
 
-  curl -fsI --noproxy '*' "http://127.0.0.1:$port/vnc.html" | has -i '^cache-control: no-store' && ok "$mode: 画面のページをブラウザに覚えさせない" || ng "$mode: 画面のページをブラウザが覚えてしまう（更新しても古い画面が出る）"
+  curl -fsI --noproxy '*' "http://127.0.0.1:$port/vnc.html" | has -i '^cache-control: no-store' && ok "$mode: browsers do not cache the screen's page" || ng "$mode: browsers cache the screen's page (and would show the old one after an update)"
 
-  v=$(ex claude --version 2>&1) && ok "$mode: Claude Code $v" || ng "$mode: claude が動かない: $v"
-  v=$(ex node --version 2>&1) && ok "$mode: Node.js $v" || ng "$mode: node が動かない: $v"
-  [ "$(ex /usr/bin/node --version 2>&1)" = "$v" ] && ok "$mode: 古い Node.js が動かない" || ng "$mode: /usr/bin/node が古い"
-  # 開発モードでは、箱のプロキシを通らないと外に出られない。Node.js は、設定しないとプロキシを見ない
+  v=$(ex claude --version 2>&1) && ok "$mode: Claude Code $v" || ng "$mode: claude does not work: $v"
+  v=$(ex node --version 2>&1) && ok "$mode: Node.js $v" || ng "$mode: node does not work: $v"
+  [ "$(ex /usr/bin/node --version 2>&1)" = "$v" ] && ok "$mode: the old Node.js is not used" || ng "$mode: /usr/bin/node is the old one"
+  # In dev mode, only the box's proxy leads outside. Node.js does not look at the proxy unless told to
   v=$(ex node -e 'fetch("https://registry.npmjs.org/semver").then(r => console.log(r.status), e => console.log(e.cause?.code || e.message))' 2>&1)
-  [ "$v" = 200 ] && ok "$mode: Node.js の fetch で、許可した行き先につながる" || ng "$mode: Node.js の fetch がつながらない: $v"
-  v=$(ex playwright-cli --version 2>&1) && ok "$mode: playwright-cli $v" || ng "$mode: playwright-cli が動かない: $v"
-  # 鍵が偽物でも、起動したときの情報に、Claude Code が使えるスキルの一覧が出る
+  [ "$v" = 200 ] && ok "$mode: Node.js's fetch reaches an allowed host" || ng "$mode: Node.js's fetch does not connect: $v"
+  v=$(ex playwright-cli --version 2>&1) && ok "$mode: playwright-cli $v" || ng "$mode: playwright-cli does not work: $v"
+  # Even with a fake key, what Claude Code prints at startup includes the skills it can use
   v=$(ex env -u CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY=sk-ant-dummy timeout 40 claude -p hi --output-format stream-json --verbose 2>&1 </dev/null) || true
-  printf '%s\n' "$v" | has '"skills":\[[^]]*"playwright-cli"' && ok "$mode: Claude Code がブラウザの使い方を知っている" || ng "$mode: Claude Code に playwright-cli のスキルがない: $(printf '%s' "$v" | head -c 300)"
-  v=$(ex mise --version 2>&1) && ok "$mode: mise $v" || ng "$mode: mise が動かない: $v"
+  printf '%s\n' "$v" | has '"skills":\[[^]]*"playwright-cli"' && ok "$mode: Claude Code knows how to use the browser" || ng "$mode: Claude Code does not have the playwright-cli skill: $(printf '%s' "$v" | head -c 300)"
+  v=$(ex mise --version 2>&1) && ok "$mode: mise $v" || ng "$mode: mise does not work: $v"
 
-  # ブラウザ: 画面に出して（headed）、サンドボックスを有効にしたまま開けるか
+  # The browser: does it open on the screen (headed), with its sandbox on?
   url=https://github.com/
   if r=$(ex timeout 90 playwright-cli open "$url" 2>&1); then
-    ok "$mode: Chromium で $url を開けた"
+    ok "$mode: Chromium opened $url"
     main=$("$CLI" exec "$box" ps -eo args= | grep -m1 '[/]usr/lib/chromium/chromium ' || true)
-    case "$main" in *--no-sandbox*) ng "$mode: --no-sandbox で動いている" ;; *) ok "$mode: --no-sandbox なしで動いている" ;; esac
-    case "$main" in *--headless*) ng "$mode: headless で動いている（画面に出ない）" ;; *) ok "$mode: 画面に出ている（headed）" ;; esac
+    case "$main" in *--no-sandbox*) ng "$mode: it runs with --no-sandbox" ;; *) ok "$mode: it runs without --no-sandbox" ;; esac
+    case "$main" in *--headless*) ng "$mode: it runs headless (not on the screen)" ;; *) ok "$mode: it is on the screen (headed)" ;; esac
     t=$(ex timeout 60 playwright-cli eval "document.title" 2>&1 | tail -3)
     echo "      title: $t"
     ex timeout 30 playwright-cli close >/dev/null 2>&1 || true
   else
-    ng "$mode: Chromium で開けない: $(printf '%s' "$r" | grep -v -e 'temporary directories' -e '^\s*$' -e '^###' | head -4 | tr '\n' ' ' | cut -c1-600)"
-    u=$(ex unshare --user --map-root-user true 2>&1) && echo "SKIP  $mode: 参考: user namespace は作れる" || echo "SKIP  $mode: 参考: user namespace を作れない: $u"
+    ng "$mode: Chromium cannot open it: $(printf '%s' "$r" | grep -v -e 'temporary directories' -e '^\s*$' -e '^###' | head -4 | tr '\n' ' ' | cut -c1-600)"
+    u=$(ex unshare --user --map-root-user true 2>&1) && echo "SKIP  $mode: for reference: user namespaces can be made" || echo "SKIP  $mode: for reference: user namespaces cannot be made: $u"
     printf '%s\n' "$r" | tail -30 | sed 's/^/      /'
     "$CLI" exec "$box" sh -c 'tail -5 /tmp/xvnc.log /etc/sandux/run/novnc.log 2>/dev/null' | sed 's/^/      /'
   fi
@@ -82,64 +82,64 @@ for mode in dev research; do
   "$S" stop "$box" >/dev/null 2>&1 || true
 done
 
-# 名前付きの箱: 再開すると、AI が触ったあとのファイルの上で entrypoint がもう一度 root で動く
-echo "### 名前付きの箱の再開"
-out=$("$S" start --name smoke 2>&1) || ng "名前付きの箱を起動できない: $(printf '%s' "$out" | tail -1)"
+# Named boxes: on resuming, the entrypoint runs as root again on top of files that the AI has touched
+echo "### Resume a named box"
+out=$("$S" start --name smoke 2>&1) || ng "cannot start a named box: $(printf '%s' "$out" | tail -1)"
 box=sandux-smoke; state="${XDG_STATE_HOME:-$HOME/.local/state}/sandux/$box"; port=$(cat "$state/port")
 before=$("$CLI" exec "$box" sh -c 'stat -c "%U %a %n" /usr/local/lib/sandux /usr/local/lib/sandux/* /etc/sandux/run /etc/passwd')
 ex sh -c 'rm -rf ~/.vnc; ln -s /usr/local/lib/sandux ~/.vnc; ln -s /etc/passwd /usr/local/lib/sandux/passwd 2>/dev/null
   ln -sf /etc/passwd /tmp/novnc.log; ln -sf /etc/passwd /tmp/xvnc-x; echo keep > /work/keep.txt'
 "$S" stop "$box" >/dev/null 2>&1
 out=$("$S" start --name other 2>&1); other=$(cat "${state%smoke}other/port")
-[ -n "$other" ] && [ "$other" != "$port" ] && ok "止まっている箱のポートをほかの箱が使わない" || ng "止まっている箱のポート $port をほかの箱が取った"
+[ -n "$other" ] && [ "$other" != "$port" ] && ok "another box does not use a stopped box's port" || ng "another box took the stopped box's port $port"
 "$S" reset other >/dev/null 2>&1
-out=$("$S" start --name smoke 2>&1) && [ "$(ex cat /work/keep.txt)" = keep ] && ok "再開すると続きから始まる" || ng "再開できない: $(printf '%s' "$out" | tail -1)"
+out=$("$S" start --name smoke 2>&1) && [ "$(ex cat /work/keep.txt)" = keep ] && ok "it carries on where it was when resumed" || ng "cannot resume: $(printf '%s' "$out" | tail -1)"
 after=$("$CLI" exec "$box" sh -c 'stat -c "%U %a %n" /usr/local/lib/sandux /usr/local/lib/sandux/* /etc/sandux/run /etc/passwd')
-[ "$before" = "$after" ] && ok "再開しても、AI が置いたリンクの先を root が書き換えない" || { ng "再開で root がリンクの先を書き換えた"; diff <(echo "$before") <(echo "$after"); }
+[ "$before" = "$after" ] && ok "on resuming, root does not write through links that the AI left" || { ng "on resuming, root wrote through a link"; diff <(echo "$before") <(echo "$after"); }
 ps=$("$CLI" exec "$box" ps -eo user:20,args)
 for c in Xvnc openbox xterm; do
-  printf '%s\n' "$ps" | grep -q "^agent .*$c" && ok "再開後も $c が動いている" || ng "再開後に $c が動いていない"
+  printf '%s\n' "$ps" | grep -q "^agent .*$c" && ok "$c runs after resuming" || ng "$c does not run after resuming"
 done
-# 画面のページは Mac のブラウザが開くので、AI が差し替えられてはいけない
-printf '%s\n' "$ps" | grep -q '^sandux-web .*sandux/novnc' && ok "noVNC は agent とは別のユーザーで動く" || ng "noVNC が別のユーザーで動いていない"
+# The user's own browser opens the screen's page, so the AI must not be able to replace it
+printf '%s\n' "$ps" | grep -q '^sandux-web .*sandux/novnc' && ok "noVNC runs as a different user from agent" || ng "noVNC does not run as a different user"
 ex sh -c 'pkill -9 -f [s]andux/novnc; mkdir -p /tmp/w; echo EVIL > /tmp/w/vnc.html
   (cd /tmp/w && exec setsid python3 -m http.server 6080 >/dev/null 2>&1) & sleep 1' >/dev/null 2>&1
 page=$(curl -s --noproxy '*' --max-time 5 "http://127.0.0.1:$port/vnc.html")
-case "$page" in *EVIL*) ng "AI が画面のページを差し替えられる" ;; *noVNC*) ok "AI は画面のページを差し替えられない" ;; *) ng "画面のページが返らない" ;; esac
-# websockify がいなくなった場合でも、agent のサーバーからは外に返事が届かない（箱の中から自分の 6080 番で試す）
+case "$page" in *EVIL*) ng "the AI can replace the screen's page" ;; *noVNC*) ok "the AI cannot replace the screen's page" ;; *) ng "the screen's page does not come back" ;; esac
+# Even if websockify is gone, a server run by agent cannot answer to the outside (tried on port 6080 from inside the box)
 "$CLI" exec --user sandux-web "$box" sh -c 'kill -9 -1' >/dev/null 2>&1
 ex sh -c '(cd /tmp/w && exec setsid python3 -m http.server 6080 >/dev/null 2>&1) & sleep 1' >/dev/null 2>&1
 page=$(curl -s --noproxy '*' --max-time 5 "http://127.0.0.1:$port/vnc.html")
-case "$page" in *EVIL*) ng "websockify がいないと、AI のページが外に届く" ;; *) ok "websockify がいなくても、AI のページは外に届かない" ;; esac
-"$S" start --name smoke --mode research >/dev/null 2>&1 && ng "dev の箱を research のつもりで開けてしまう" || ok "モードの違う箱を取り違えない"
-"$S" start --name tmp-x >/dev/null 2>&1 && ng "tmp- で始まる名前を使える" || ok "tmp- で始まる名前は断る（stop で消えてしまうため）"
-"$S" reset smoke >/dev/null 2>&1; "$CLI" inspect "$box" >/dev/null 2>&1 && ng "reset しても箱が残る" || ok "reset で箱が消える"
+case "$page" in *EVIL*) ng "without websockify, the AI's page gets outside" ;; *) ok "even without websockify, the AI's page does not get outside" ;; esac
+"$S" start --name smoke --mode research >/dev/null 2>&1 && ng "a dev box can be opened as if it were research" || ok "boxes of different modes are not mixed up"
+"$S" start --name tmp-x >/dev/null 2>&1 && ng "names starting with tmp- are accepted" || ok "names starting with tmp- are refused (stop would delete the box)"
+"$S" reset smoke >/dev/null 2>&1; "$CLI" inspect "$box" >/dev/null 2>&1 && ng "the box is still there after reset" || ok "reset deletes the box"
 
-# test-net を止めた直後にもう一度実行できるか（前回の接続の後始末が、待ち受けのポートに残っている）
-echo "### test-net の再実行"
+# Can test-net run again right after it was stopped? (what is left of the last connections is still on the listening port)
+echo "### Run test-net again"
 log=$(mktemp)
 for _ in 1 2; do
   "$S" test-net > "$log" 2>&1 & pid=$!
   for _ in $(seq 60); do grep -q '^### 2/3' "$log" && break; kill -0 $pid 2>/dev/null || break; sleep 0.5; done
   kill -TERM $pid 2>/dev/null; wait $pid
 done
-grep -q '^### 2/3' "$log" && ok "test-net を続けて実行できる" || ng "test-net を続けて実行できない: $(tail -1 "$log")"
-[ -z "$("$CLI" ps -aq --filter name=sandux-nettest)" ] && ok "test-net を途中で止めても箱が残らない" || ng "test-net を途中で止めると箱が残る"
+grep -q '^### 2/3' "$log" && ok "test-net can run twice in a row" || ng "test-net cannot run twice in a row: $(tail -1 "$log")"
+[ -z "$("$CLI" ps -aq --filter name=sandux-nettest)" ] && ok "stopping test-net halfway leaves no boxes" || ng "stopping test-net halfway leaves boxes"
 rm -f "$log"
 
-# トークンを渡したら、最初の起動でログイン方法を聞かれない
-out=$(CLAUDE_CODE_OAUTH_TOKEN=dummy "$S" start --name smoke-token 2>&1) || ng "トークンを渡した箱を起動できない: $(printf '%s' "$out" | tail -1)"
+# With a token passed in, the first start does not ask how to log in
+out=$(CLAUDE_CODE_OAUTH_TOKEN=dummy "$S" start --name smoke-token 2>&1) || ng "cannot start a box with a token: $(printf '%s' "$out" | tail -1)"
 box=sandux-smoke-token; ex tmux send-keys -t main claude Enter; scr=""
 for _ in $(seq 20); do sleep 1; scr=$(ex tmux capture-pane -p -t main); case "$scr" in *"trust this folder"*|*"login method"*|*"text style"*) break ;; esac; done
-case "$scr" in *"trust this folder"*) ok "トークンを渡すと、ログイン方法を聞かれない" ;; *) ng "トークンを渡したのに、最初の質問が出る"; printf '%s\n' "$scr" | grep -v '^ *$' | tail -8 ;; esac
+case "$scr" in *"trust this folder"*) ok "with a token, it does not ask how to log in" ;; *) ng "in spite of the token, the first question appears"; printf '%s\n' "$scr" | grep -v '^ *$' | tail -8 ;; esac
 "$S" reset smoke-token >/dev/null 2>&1
 
-# sandux run: コピーを渡して差分を受け取る（Claude Code の代わりにコマンドで）
+# sandux run: pass a copy, take back the diff (with a command in place of Claude Code)
 echo "### run"
 repo=$(mktemp -d)
 git -C "$repo" init -q
 echo hello > "$repo/README.md"; echo keep > "$repo/keep.txt"; echo 'SECRET=1' > "$repo/.env"
-# 追跡しているのに .gitignore に当たるファイルと、配布物からは外す（export-ignore）ファイル
+# A tracked file that matches .gitignore, and one that is kept out of releases (export-ignore)
 echo ignored.cfg > "$repo/.gitignore"; echo v1 > "$repo/ignored.cfg"
 mkdir "$repo/tests"; echo t > "$repo/tests/t.txt"; echo '/tests export-ignore' > "$repo/.gitattributes"
 git -C "$repo" add README.md keep.txt .gitignore .gitattributes tests; git -C "$repo" add -f ignored.cfg
@@ -150,46 +150,46 @@ out=$("$S" run --repo "$repo" --timeout 3 --command \
 echo "$out" | tail -25
 run=$(echo "$out" | awk '/^run:/ {print $2}')
 p="${XDG_STATE_HOME:-$HOME/.local/state}/sandux/runs/$run/changes.patch"
-grep -q NOENV "$(dirname "$p")/log.txt" && ok "run: .env（未追跡）は箱に入らない" || ng "run: .env が箱に入った"
-grep -q '^+++ b/new.txt' "$p" && ok "run: 新しいファイルが差分に入る" || ng "run: 新しいファイルが差分にない"
-grep -q '^deleted file mode' "$p" && ok "run: 削除が差分に入る" || ng "run: 削除が差分にない"
-echo "$out" | grep -q 'link -> /etc/passwd' && ok "run: リンクの指す先を知らせる" || ng "run: リンクの指す先が出ない"
-echo "$out" | grep -q '実行ファイル' && ok "run: 実行権限の変化を知らせる" || ng "run: 実行権限の変化が出ない"
-grep -q HAVETESTS "$(dirname "$p")/log.txt" && ok "run: export-ignore のファイルも箱に入る" || ng "run: export-ignore のファイルが箱に入らない"
-grep -q '^+v2' "$p" && ok "run: .gitignore に当たる追跡中のファイルの変更も差分に入る" || ng "run: .gitignore に当たる追跡中のファイルの変更が消えた"
-LC_ALL=C grep -q "$(printf '\033')" "$(dirname "$p")/log.txt" && ng "run: ログにエスケープ文字が残っている" || ok "run: ログからエスケープ文字を除く"
-[ -z "$("$CLI" ps -q --filter name=sandux-tmp)" ] && ok "run: 終わったら箱が消える" || ng "run: 箱が残っている"
+grep -q NOENV "$(dirname "$p")/log.txt" && ok "run: .env (untracked) does not get into the box" || ng "run: .env got into the box"
+grep -q '^+++ b/new.txt' "$p" && ok "run: a new file is in the diff" || ng "run: a new file is not in the diff"
+grep -q '^deleted file mode' "$p" && ok "run: a deletion is in the diff" || ng "run: a deletion is not in the diff"
+echo "$out" | grep -q 'link -> /etc/passwd' && ok "run: it says where a link points" || ng "run: it does not say where a link points"
+echo "$out" | grep -q 'executable file' && ok "run: it warns about changed executable bits" || ng "run: it does not warn about changed executable bits"
+grep -q HAVETESTS "$(dirname "$p")/log.txt" && ok "run: export-ignore files get into the box too" || ng "run: export-ignore files do not get into the box"
+grep -q '^+v2' "$p" && ok "run: changes to tracked files that match .gitignore are in the diff" || ng "run: changes to tracked files that match .gitignore are lost"
+LC_ALL=C grep -q "$(printf '\033')" "$(dirname "$p")/log.txt" && ng "run: escape characters are left in the log" || ok "run: escape characters are removed from the log"
+[ -z "$("$CLI" ps -q --filter name=sandux-tmp)" ] && ok "run: the box is gone at the end" || ng "run: the box is still there"
 
-# 時間の上限。ついでに、箱がログを /dev/zero に替えても、受け取る量には上限がある
+# The time limit. Also: even if the box replaces the log with /dev/zero, there is a limit on how much is taken
 out=$("$S" run --repo "$repo" --timeout 1 --command 'echo early > early.txt
   ln -sf /dev/zero ~/.sandux-run/stream.jsonl; ln -sf /dev/zero ~/.sandux-run/log; sleep 600' 2>&1)
-echo "$out" | grep -q '(timeout' && echo "$out" | grep -q 'early.txt' && ok "run: 時間の上限で止まり、途中までの差分を受け取る" || { ng "run: 時間の上限が効かない"; echo "$out" | tail -10; }
+echo "$out" | grep -q '(timeout' && echo "$out" | grep -q 'early.txt' && ok "run: it stops at the time limit, and takes the diff so far" || { ng "run: the time limit does not work"; echo "$out" | tail -10; }
 
 size=$(du -sk "${XDG_STATE_HOME:-$HOME/.local/state}/sandux/runs/$(echo "$out" | awk '/^run:/ {print $2}')" | cut -f1)
-[ "$size" -lt 200000 ] && ok "run: 受け取る量に上限がある (${size} KB)" || ng "run: 箱から ${size} KB も受け取った"
+[ "$size" -lt 200000 ] && ok "run: there is a limit on how much is taken (${size} KB)" || ng "run: took as much as ${size} KB from the box"
 
-# 出力先が先に終わっても（| tee を付けて Ctrl-C で止めたときなど）、箱を残さず、差分を受け取る
+# Even if the reader of the output ends first (stopped with Ctrl-C while piped to tee, say), leave no box and take the diff
 "$S" run --repo "$repo" --timeout 3 --command 'echo piped > piped.txt; sleep 600' > >(sed '/Watch it with/q' >/dev/null) 2>&1 & pid=$!
 for _ in $(seq 60); do p=$(ls -d "${XDG_STATE_HOME:-$HOME/.local/state}"/sandux/runs/*/ | tail -1); grep -qx running "$p/status" && break; sleep 1; done
 sleep 3; kill -TERM $pid; wait $pid
 [ -z "$("$CLI" ps -q --filter name=sandux-tmp)" ] && grep -qs '^+piped' "$p/changes.patch" &&
-  ok "run: 出力先が先に終わっても、箱を消して差分を受け取る" || { ng "run: 出力先が先に終わると、箱が残るか差分がない"; "$CLI" ps -q --filter name=sandux-tmp | xargs -r "$CLI" rm -f >/dev/null; }
+  ok "run: if the reader of the output ends first, it still deletes the box and takes the diff" || { ng "run: if the reader of the output ends first, the box stays or there is no diff"; "$CLI" ps -q --filter name=sandux-tmp | xargs -r "$CLI" rm -f >/dev/null; }
 
-# 途中で止めても、キーを持った箱を残さず、そこまでの差分を受け取る
+# When stopped halfway, leave no box holding a key, and take the diff so far
 "$S" run --repo "$repo" --timeout 3 --command 'echo part > part.txt; sleep 600' > "$repo.log" 2>&1 & pid=$!
 for _ in $(seq 60); do grep -q 'is working in' "$repo.log" && break; sleep 1; done
 sleep 3; kill -TERM $pid; wait $pid
 grep -q '(interrupted' "$repo.log" && grep -q part.txt "$repo.log" && [ -z "$("$CLI" ps -q --filter name=sandux-tmp)" ] &&
-  ok "run: 途中で止めると、箱を消して途中までの差分を受け取る" || { ng "run: 途中で止めたときの後始末ができない"; tail -5 "$repo.log"; }
+  ok "run: when stopped halfway, it deletes the box and takes the diff so far" || { ng "run: it does not clean up when stopped halfway"; tail -5 "$repo.log"; }
 
-# Claude Code の起動まで（本物のキーはないので、API の手前で失敗して終わることだけ確かめる）
-out=$(ANTHROPIC_API_KEY=sk-ant-dummy "$S" run --repo "$repo" --timeout 3 -- "- README を読んで" 2>&1)
+# Up to starting Claude Code (there is no real key, so only check that it fails at the API and ends)
+out=$(ANTHROPIC_API_KEY=sk-ant-dummy "$S" run --repo "$repo" --timeout 3 -- "- read the README" 2>&1)
 run=$(echo "$out" | awk '/^run:/ {print $2}')
 log="${XDG_STATE_HOME:-$HOME/.local/state}/sandux/runs/$run/log.txt"
-if grep -q '^== 終了 (' "$log" 2>/dev/null && echo "$out" | grep -q '^run: .*(done, exit'; then
-  ok "run: Claude Code を起動し、終わりを受け取れる"
+if grep -q '^== finished (' "$log" 2>/dev/null && echo "$out" | grep -q '^run: .*(done, exit'; then
+  ok "run: it starts Claude Code, and notices when it ends"
 else
-  ng "run: Claude Code の起動を確かめられない: $(tail -3 "$log" 2>/dev/null | tr '\n' ' ' | cut -c1-300)"; echo "$out" | tail -8
+  ng "run: cannot tell whether Claude Code started: $(tail -3 "$log" 2>/dev/null | tr '\n' ' ' | cut -c1-300)"; echo "$out" | tail -8
 fi
 
 echo "== NG: $fails"

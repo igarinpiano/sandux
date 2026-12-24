@@ -1,15 +1,15 @@
     <script>
-        // 読み込みの途中でネットワークが変わると（箱を起動した直後や、Wi-Fi の切り替え）、Chrome は通信を打ち切り、
-        // 部品が欠けたまま画面が止まる。欠けたら読み直す。部品と一緒に欠けないよう、ページに直に書いておく
+        // When the network changes while loading (right after a box starts, or on switching Wi-Fi), Chrome drops the requests and
+        // the page stops with parts missing. Reload if so. This is written into the page itself, so as not to go missing too
         (() => {
             const key = 'sandux-reloads';
             let count = 0, done = false;
-            try { count = Number(sessionStorage.getItem(key)) || 0; } catch { /* 使えなくてもよい */ }
+            try { count = Number(sessionStorage.getItem(key)) || 0; } catch { /* fine without it */ }
             const save = (n) => { try { sessionStorage.setItem(key, n); return true; } catch { return false; } };
             const retry = () => {
-                if (done || count >= 5 || !save(count + 1)) return;      // 続けて失敗するなら、読み直しをやめる
+                if (done || count >= 5 || !save(count + 1)) return;      // give up reloading if it keeps failing
                 done = true;
-                // 見た目の部品が欠けると、隠れているはずのパスワード欄が出る。壊れた画面に入力させない
+                // Without its styles, the page shows a password field that should be hidden. Do not let anyone type into a broken page
                 document.documentElement.style.visibility = 'hidden';
                 setTimeout(() => location.reload(), 500 * (count + 1));
             };

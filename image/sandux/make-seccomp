@@ -1,23 +1,23 @@
 #!/usr/bin/python3 -I
-"""agent に付ける seccomp フィルター（BPF）を標準出力に書く。イメージを作るときに1回だけ動かす。
+"""Writes the seccomp filter (BPF) for agent to standard output. Run once, when the image is built.
 
-止めるもの:
-  socket(AF_VSOCK, ...)  VM とホスト（や VM を管理するプロセス）をつなぐ通信路。IP ではないので
-                         nftables では塞げない
-  io_uring_setup         ソケットを seccomp に見えない形で作れるので、一緒に止める
-ほかのシステムコールには触らない（Docker / Podman では既定のプロファイルがさらに絞っている）。
+What it stops:
+  socket(AF_VSOCK, ...)  a channel between the VM and the host (or the process that manages the VM). It is not IP,
+                         so nftables cannot block it
+  io_uring_setup         can make sockets in a way that seccomp does not see, so it is stopped too
+Leaves all other system calls alone (with Docker and Podman, the default profile restricts them further).
 """
 import struct
 import sys
 
 LD, JEQ, RET = 0x20, 0x15, 0x06     # BPF_LD|W|ABS, BPF_JMP|JEQ|K, BPF_RET|K
-NR, ARCH, ARG0 = 0, 4, 16           # struct seccomp_data の中の位置（リトルエンディアン）
+NR, ARCH, ARG0 = 0, 4, 16           # offsets in struct seccomp_data (little-endian)
 ALLOW, ERRNO = 0x7FFF0000, 0x00050000
 X86_64, AARCH64 = 0xC000003E, 0xC00000B7
 AF_VSOCK, EAFNOSUPPORT, ENOSYS = 40, 97, 38
-IO_URING_SETUP = 425                # x86_64 と arm64 で同じ番号
+IO_URING_SETUP = 425                # the same number on x86_64 and arm64
 
-# (ラベル, 命令, 値, 真のときの行き先, 偽のときの行き先)。行き先が None なら次の行
+# (label, instruction, value, where to go if true, where to go if false). None means the next line
 prog = [
     ("", LD, ARCH, None, None),
     ("", JEQ, X86_64, "x86", "not_x86"),

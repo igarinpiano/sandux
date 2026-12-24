@@ -1,17 +1,17 @@
 #!/bin/bash
-# sandux を入れる。新しくするときは sandux update（か、もう一度実行）。消すときは sandux uninstall
+# Installs sandux. To update: sandux update (or run this again). To remove: sandux uninstall
 #
 #   curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
-#   クローンから入れるなら:  ./install.sh
+#   From a clone:  ./install.sh
 #
-# 置くもの（管理者の権限は使わない。シェルの設定も書き換えない）:
-#   ~/.local/share/sandux/     本体
-#   ~/.local/bin/sandux        呼び出し口（本体へのリンク）
+# What it puts where (no admin rights, and your shell settings are not touched):
+#   ~/.local/share/sandux/     sandux itself
+#   ~/.local/bin/sandux        the entry point (a link to it)
 #
-# のちに Rust 製の実行ファイルに置き換えるときも、この URL と ~/.local/bin/sandux は変えない。
-# 取ってくるもの（fetch）と、本体の中身が変わるだけにする。
+# When sandux becomes a Rust executable, this URL and ~/.local/bin/sandux are to stay the same;
+# only what is downloaded (fetch) and what is inside should change.
 #
-# macOS 標準の bash 3.2 で動くように書いている。
+# Written to work with bash 3.2, the one that ships with macOS.
 set -euo pipefail
 
 REPO="igarinpiano/sandux"
@@ -22,28 +22,28 @@ work=""
 die() { echo "sandux: $*" >&2; exit 1; }
 cleanup() { [ -z "$work" ] || rm -rf "$work"; }
 
-# 本体に要るものだけを $work/app に置き、版（コミット）を VERSION に、どこから入れたかを SOURCE に書く
-# （sandux update が、同じところから新しくする）
+# Put only what sandux needs into $work/app; write the version (commit) to VERSION and where it came from to SOURCE
+# (sandux update gets the new version from the same place)
 fetch() {
   local here="" src version="" origin=web f
-  # curl | bash のときは、ファイルとして実行されていないので空になる
+  # Empty with curl | bash, since this does not run from a file
   [ -z "${BASH_SOURCE[0]:-}" ] || here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   if [ -n "$here" ] && [ -f "$here/bin/sandux" ] && [ -f "$here/Containerfile" ]; then
     src="$here"; origin="$here"
-    # safe.directory: 別のユーザーが持っているクローン（共有フォルダなど）でも、版を読めるように
+    # safe.directory: to read the version even from a clone owned by another user (a shared folder, say)
     if version="$(git -c safe.directory='*' -C "$src" rev-parse --short=7 HEAD 2>/dev/null)"; then
       [ -z "$(git -c safe.directory='*' -C "$src" status --porcelain 2>/dev/null)" ] || version="$version-modified"
     fi
   else
     local ref="${SANDUX_REF:-main}"
-    case "$ref" in *[!A-Za-z0-9._/-]*|*..*) die "SANDUX_REF が正しくありません: $ref" ;; esac
-    echo "sandux: $ref を取ってきます"
+    case "$ref" in *[!A-Za-z0-9._/-]*|*..*) die "bad SANDUX_REF: $ref" ;; esac
+    echo "sandux: downloading $ref"
     curl -fsSL --proto '=https' -o "$work/src.tgz" "https://github.com/$REPO/archive/$ref.tar.gz" ||
-      die "取ってこられませんでした。ネットワークを確かめて、やり直してください"
+      die "could not download it. Check the network and try again"
     mkdir "$work/src"
     tar -xzf "$work/src.tgz" -C "$work/src" --strip-components=1
     src="$work/src"
-    # GitHub が作る tar の先頭には、コミットの番号が入っている
+    # The tar that GitHub makes starts with the commit id
     version="$(gzip -dc "$work/src.tgz" 2>/dev/null | head -c 2048 | LC_ALL=C tr -c '0-9a-z=' '\n' |
       sed -n 's/^comment=\([0-9a-f]\{7\}\).*/\1/p' | head -n 1 || true)"
   fi
@@ -63,35 +63,35 @@ next_steps() {
     *)
       local rc="$HOME/.bashrc"
       case "${SHELL:-}" in */zsh) rc="$HOME/.zshrc" ;; esac
-      echo "・$BIN に PATH が通っていません。次を実行して、ターミナルを開き直してください:"
+      echo "- $BIN is not on your PATH. Run this, then open a new terminal:"
       echo "    echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> $rc" ;;
   esac
   if [ "$(uname -s)" = Darwin ]; then
     if ! command -v container >/dev/null 2>&1; then
-      echo "・箱を動かす Apple container が入っていません。次のページの「installer-signed.pkg」を入れてください"
-      echo "  （管理者のパスワードが要ります）。入れたら、container system start を実行します"
-      echo "  （カーネルを入れるか [Y/n] で聞かれたら、そのまま Enter を押します）:"
+      echo "- Apple container, which runs the boxes, is not installed. Install the file ending in \"installer-signed.pkg\" from"
+      echo "  the page below (it asks for an admin password), then run: container system start"
+      echo "  (when it asks whether to install the kernel [Y/n], press Enter)"
       echo "    https://github.com/apple/container/releases/latest"
     fi
   elif ! command -v docker >/dev/null 2>&1 && ! command -v podman >/dev/null 2>&1; then
-    echo "・箱を動かす Docker か Podman が入っていません。どちらかを入れてください"
+    echo "- Neither Docker nor Podman, which run the boxes, is installed. Install one of them"
   fi
-  echo "・箱のイメージを用意する:  sandux pull   （手元で作るなら sandux build）"
-  echo "・箱を開く:                sandux"
-  echo "・新しくする:              sandux update"
-  echo "・全部消す:                sandux uninstall"
+  echo "- Get the box image:    sandux pull   (or make it here: sandux build)"
+  echo "- Open a box:           sandux"
+  echo "- Update:               sandux update"
+  echo "- Delete everything:    sandux uninstall"
 }
 
 main() {
-  # sudo で動かすと、ホームの中に root のファイルができて、あとで更新も削除もできなくなる
-  [ -z "${SUDO_USER:-}" ] || die "sudo を付けずに実行してください（管理者の権限は要りません）"
-  # 同じ名前の、ほかのものを上書きしない
+  # With sudo, files owned by root would end up in the home folder, and later updates and removal would fail
+  [ -z "${SUDO_USER:-}" ] || die "run this without sudo (it needs no admin rights)"
+  # Do not overwrite something else with the same name
   if [ -e "$BIN/sandux" ] || [ -L "$BIN/sandux" ]; then
     [ "$(readlink "$BIN/sandux" 2>/dev/null || true)" = "$APP/bin/sandux" ] ||
-      die "$BIN/sandux に別のものがあります。確かめて、どけてからやり直してください"
+      die "$BIN/sandux is something else. Look at it, move it away, and try again"
   fi
   if [ -e "$APP" ] && [ ! -f "$APP/VERSION" ]; then
-    die "$APP に別のものがあります。確かめて、どけてからやり直してください"
+    die "$APP is something else. Look at it, move it away, and try again"
   fi
 
   mkdir -p "$(dirname "$APP")" "$BIN"
@@ -100,23 +100,23 @@ main() {
   trap 'exit 130' INT TERM HUP
   fetch
   local new old=""
-  new="$("$work/app/bin/sandux" version)" || die "取ってきたものが壊れています。前の版はそのまま残っています"
-  # そろってから、まとめて入れ替える（途中で止まっても、前の版が使える）
+  new="$("$work/app/bin/sandux" version)" || die "what was downloaded is broken. The old version is still in place"
+  # Swap everything at once when it is all there (if this stops halfway, the old version still works)
   if [ -d "$APP" ]; then
     old="$(cat "$APP/VERSION")"
     mv "$APP" "$work/old"
   fi
-  mv "$work/app" "$APP" || { [ ! -d "$work/old" ] || mv "$work/old" "$APP"; die "$APP に置けませんでした"; }
+  mv "$work/app" "$APP" || { [ ! -d "$work/old" ] || mv "$work/old" "$APP"; die "could not write to $APP"; }
   ln -sf "$APP/bin/sandux" "$BIN/sandux"
 
-  if [ -z "$old" ]; then echo "$new を入れました（$BIN/sandux）"
+  if [ -z "$old" ]; then echo "Installed $new ($BIN/sandux)"
   else
-    if [ "$new" = "sandux $old" ]; then echo "$new は、もう最新です"
-    else echo "$new に新しくしました（前は ${old}）"; fi
-    # sandux update は、このあと自分でイメージも新しくする
+    if [ "$new" = "sandux $old" ]; then echo "$new is already up to date"
+    else echo "Updated to $new (was $old)"; fi
+    # sandux update goes on to update the image by itself
     [ -z "${SANDUX_UPDATING:-}" ] || return 0
   fi
   next_steps
 }
 
-main "$@"   # 最後の行。途中までしか届かなかったときに、中途半端に動かないように
+main "$@"   # the last line, so that nothing runs if only part of this file arrived

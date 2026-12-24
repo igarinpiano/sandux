@@ -1,14 +1,14 @@
 #!/bin/bash
-# sandux の箱の最初のプロセス（root）。
-# 1. ファイアウォールを入れる（失敗したら起動しない）
-# 2. dev モードなら許可リスト付きプロキシを起動する
-# 3. 画面のパスワードを置き、noVNC を専用のユーザー（sandux-web）で動かす
-# 4. すべての権限を捨てて一般ユーザー agent に切り替え、デスクトップを動かす
-#    （この後、箱の中に root のプロセスは残らない）
+# The first process in a sandux box (root).
+# 1. Set up the firewall (do not start if that fails)
+# 2. In dev mode, start the proxy with the allowlist
+# 3. Put the screen's password in place, and run noVNC as a user of its own (sandux-web)
+# 4. Drop all privileges, switch to the ordinary user agent, and run the desktop
+#    (from then on, no root process is left in the box)
 #
-# 名前付きの箱を再開すると、AI が触ったあとのファイルの上でもう一度 root で動く。だから
-# agent が書ける場所（/home/agent、/work、/tmp）を、ここから読んだり書いたりしてはいけない
-# （シンボリックリンクに替えられていると、root で別のファイルを書き換えてしまう）
+# When a named box is resumed, this runs as root again on top of files that the AI has touched. So never read or
+# write anywhere agent can write (/home/agent, /work, /tmp) from here
+# (if one was replaced with a symbolic link, root would overwrite some other file)
 set -euo pipefail
 cd /
 
@@ -24,31 +24,31 @@ case "$mode" in research|dev) ;; *) log "unknown SANDUX_MODE '$mode' (research o
 install -d -m 0755 /etc/sandux/run
 install -d -m 0755 -o tinyproxy -g tinyproxy /var/log/sandux
 echo "$mode" > /etc/sandux/run/mode
-# Podman では --no-hosts で動かすので、/etc/hosts がイメージのままになる。ないか空のことも、Podman で作った
-# イメージでは agent が読めない権限のこともある。どれでも、agent が localhost を引けるようにする
+# With Podman, --no-hosts leaves /etc/hosts as it is in the image. It may be missing or empty, or, in an image built
+# with Podman, not readable by agent. In every case, make sure that agent can look up localhost
 grep -qsw localhost /etc/hosts || printf '127.0.0.1 localhost %s\n::1 localhost\n' "$(hostname)" > /etc/hosts
 chmod 0644 /etc/hosts
 
-# --- 1. ファイアウォール（入れられなければ止まる）
+# --- 1. Firewall (stop if it cannot be set up)
 if ! /usr/local/lib/sandux/firewall apply "$mode"; then
   log "could not set up the firewall. Refusing to start."
   log "(the container needs the NET_ADMIN capability for this step only)"
   exit 1
 fi
 
-# IPv6 を塞いでいるときは、名前を引いたときに IPv4 を先に使わせる（IPv6 を試して待つ時間をなくす）
+# While IPv6 is blocked, prefer IPv4 when looking up names (saves the wait for IPv6 to fail)
 if [ "${SANDUX_IPV6:-}" = 1 ]; then echo on > /etc/sandux/run/ipv6
 else echo off > /etc/sandux/run/ipv6; echo 'precedence ::ffff:0:0/96  100' > /etc/gai.conf; fi
 
-# --- 2. dev モード: 許可リスト付きプロキシ
+# --- 2. Dev mode: the proxy with the allowlist
 proxy_env=()
 if [ "$mode" = dev ]; then
   {
     grep -hv '^\s*\(#\|$\)' /etc/sandux/allowlist-dev.txt || true
     tr ', ' '\n\n' <<<"${SANDUX_ALLOW:-}"
   } | sed 's/\s//g' | grep -v '^$' | sort -u | while read -r host; do
-    # 使えるのは example.com / .example.com / *.example.com の形だけ
-    # （"*" だけなどを通すと、フィルターの正規表現が壊れてプロキシが起動しない）
+    # Only example.com / .example.com / *.example.com are accepted
+    # (a bare "*" or the like would break the filter's regular expressions, and the proxy would not start)
     if ! [[ $host =~ ^(\*?\.)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$ ]]; then
       log "ignoring bad allowlist entry: $host"; continue
     fi
@@ -71,7 +71,7 @@ if [ "$mode" = dev ]; then
   [ -n "$up" ] || { log "the allowlist proxy did not start. Refusing to start."; exit 1; }
   p=http://127.0.0.1:3128
   proxy_env=(
-    NODE_USE_ENV_PROXY=1   # Node.js の fetch や http は、これがないと次の設定を見ない
+    NODE_USE_ENV_PROXY=1   # without this, Node.js's fetch and http ignore the settings below
     "HTTP_PROXY=$p" "HTTPS_PROXY=$p" "http_proxy=$p" "https_proxy=$p"
     "NO_PROXY=localhost,127.0.0.1,::1" "no_proxy=localhost,127.0.0.1,::1"
     "PLAYWRIGHT_MCP_PROXY_SERVER=$p"
@@ -81,7 +81,7 @@ else
   log "research mode: public internet allowed, private networks blocked"
 fi
 
-# --- 3. 画面（VNC）のパスワードと noVNC
+# --- 3. The screen's (VNC) password, and noVNC
 vnc_pw="${SANDUX_VNC_PASSWORD:-}"
 if [ -z "$vnc_pw" ]; then
   vnc_pw=$(head -c 512 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9'); vnc_pw="${vnc_pw:0:8}"
@@ -89,25 +89,25 @@ if [ -z "$vnc_pw" ]; then
   printf '%s\n' "$vnc_pw" > /etc/sandux/run/vnc-password
   chmod 0600 /etc/sandux/run/vnc-password
 fi
-# Xvnc（agent）が読むだけのファイル。agent からは書き換えられない場所に置く
+# Xvnc (agent) only reads this file. It is kept where agent cannot change it
 ( umask 077; printf '%s\n' "$vnc_pw" | vncpasswd -f > /etc/sandux/run/vnc-passwd )
 chown root:agent /etc/sandux/run/vnc-passwd
 chmod 0640 /etc/sandux/run/vnc-passwd
 unset vnc_pw SANDUX_VNC_PASSWORD
 
-#   ケーパビリティはすべて捨て、no_new_privs で取り戻せなくする
+#   Drop all capabilities, and use no_new_privs so that they cannot be regained
 drop=(--inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs)
 
-#   noVNC（websockify）は agent とは別のユーザーで動かす。Mac のブラウザが開くページなので、
-#   AI が止めたり、中身を差し替えたりできないようにする
+#   noVNC (websockify) runs as a different user from agent. Your own browser opens its pages, so the AI must not
+#   be able to stop it or replace what it serves
 setpriv --reuid=sandux-web --regid=sandux-web --clear-groups "${drop[@]}" \
   -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
      /bin/bash -c 'while :; do /usr/local/lib/sandux/novnc --web /usr/share/novnc 0.0.0.0:6080 127.0.0.1:5901; sleep 1; done' \
   </dev/null >/etc/sandux/run/novnc.log 2>&1 &
 
-# --- 4. 権限を捨てて agent に切り替える
-#   vsock（VM とホストの間の通信路。nftables では塞げない）と io_uring を seccomp で止める。
-#   Docker / Podman では既定の seccomp が止めているが、Apple の container にはそれがない
+# --- 4. Drop the privileges and switch to agent
+#   seccomp stops vsock (a channel between the VM and the host, which nftables cannot block) and io_uring.
+#   Docker and Podman stop them in their default seccomp profile, but Apple container has none
 if setpriv --no-new-privs --seccomp-filter /etc/sandux/no-vsock.bpf -- /bin/true 2>/dev/null; then
   drop+=(--seccomp-filter /etc/sandux/no-vsock.bpf)
 else

@@ -1,15 +1,17 @@
 
-  sandux の箱です（ユーザー: agent / sudo なし）
+  This is a sandux box (user: agent, no sudo)
 
-  claude                     Claude Code を起動する
-  playwright-cli open URL    ブラウザ（Chromium）を開く。画面の右側に出ます
-  sandux-nettest             通信の遮断を箱の中から確かめる
-  cat /etc/sandux/run/mode   いまのモード（dev / research）
+  claude                     start Claude Code
+  playwright-cli open URL    open the browser (Chromium), on the right
+  sandux-nettest             test from inside that traffic is blocked
+  cat /etc/sandux/run/mode   the current mode (dev / research)
 
-  コピー: 文字をドラッグして選び、Cmd+C    貼り付け: Cmd+V （Mac 以外は Ctrl+Shift+C / V）
-    （選んだだけではコピーされません。マウスを離すと色は消えますが、選べているので Cmd+C を押してください）
-  Claude Code にログインするとき: URL が出たら c を押し、Cmd+C でコピーして、
-  箱の中ではなく Mac のブラウザで開きます。出てきたコードを Cmd+V で貼ります。
+  Copy:  drag to select, then Cmd+C       (elsewhere than on a Mac: Ctrl+Shift+C)
+  Paste: Cmd+V                            (Ctrl+Shift+V)
+    Selecting alone does not copy. The highlight goes away when you release the
+    mouse, but the text is still selected.
+  Logging in to Claude Code: when the URL appears, press c, then Cmd+C, and open
+  it in your own browser, not in the box. Paste the code you get with Cmd+V.
 
-  割り込むときは、先にこの端末で Esc を押して Claude Code を止めてください。
+  To step in, press Esc in this terminal first, to stop Claude Code.
 

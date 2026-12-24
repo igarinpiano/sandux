@@ -1,6 +1,6 @@
 name: mac-shell
-# 本物の Mac で、macOS 標準の古い bash と道具を使って、インストールと差分の取り込みを試す（箱は使わない）。
-# 時間のかかるブラウザの試験（mac-browser）とは分けている
+# Tests installing and applying diffs on a real Mac, with the old bash and tools that ship with macOS (no boxes).
+# Kept apart from the browser tests (mac-browser), which take a long time
 on:
   workflow_dispatch:
   pull_request:

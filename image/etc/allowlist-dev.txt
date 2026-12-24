@@ -1,12 +1,12 @@
-# dev（開発）モードで行き先として許可するホスト
+# Hosts that can be reached in dev mode
 #
-#   github.com        … そのホストだけ
-#   .githubusercontent.com … そのドメインとサブドメインすべて
+#   github.com              only that host
+#   .githubusercontent.com  that domain and all its subdomains
 #
-# 許可した行き先へはデータも送れます。足すほど被害の範囲が広がります。
-# 起動時に足すときは: sandux start --allow example.com,.example.org
+# Data can also be sent to these hosts. The more you add, the more can go wrong.
+# To add some when starting a box: sandux start --allow example.com,.example.org
 
-# Claude Code（モデルのAPIとログイン）
+# Claude Code (the model API and login)
 api.anthropic.com
 claude.ai
 platform.claude.com
@@ -20,7 +20,7 @@ codeload.github.com
 .githubusercontent.com
 github.githubassets.com
 
-# パッケージの配布元
+# Where packages come from
 registry.npmjs.org
 pypi.org
 files.pythonhosted.org
@@ -35,7 +35,7 @@ nodejs.org
 mise.jdx.dev
 mise-versions.jdx.dev
 
-# 公式ドキュメント
+# Official documentation
 developer.mozilla.org
 docs.python.org
 doc.rust-lang.org

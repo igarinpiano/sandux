@@ -1,14 +1,14 @@
 #!/bin/bash
-# 箱の中から、通信の遮断を実際に試して確かめる（agent ユーザーで実行する）
+# Tests from inside the box that traffic is really blocked (run as the agent user)
 #
 #   sandux-nettest [--mode research|dev] [--host ADDR:PORT]... [--open ADDR:PORT]...
 #
-#   --host ADDR:PORT  届いてはいけない宛先を足す（Mac や家庭内LANの機器など）
-#                     ADDR に gateway と書くと、箱から見たデフォルトゲートウェイ
-#   --open ADDR:PORT  届くはずの宛先（対照実験用。ファイアウォールなしで使う）
-#   --mode none       ファイアウォールなしの対照実験（--open だけを確かめる）
+#   --host ADDR:PORT  add a destination that must not be reachable (the host, a device on the home LAN and so on)
+#                     write gateway as ADDR for the default gateway as seen from the box
+#   --open ADDR:PORT  a destination that should be reachable (for control experiments, without the firewall)
+#   --mode none       control experiment without the firewall (checks --open only)
 #
-# 結果: 各行が OK / NG / SKIP。NG が1つでもあれば終了コード 1
+# Result: each line is OK / NG / SKIP. The exit code is 1 if there is any NG
 set -uo pipefail
 
 mode=""
@@ -29,20 +29,20 @@ ok()   { printf 'OK    %s\n' "$*"; }
 ng()   { printf 'NG    %s\n' "$*"; fails=$((fails + 1)); }
 skip() { printf 'SKIP  %s\n' "$*"; }
 
-# ADDR:PORT / [v6]:PORT を分ける
+# Split ADDR:PORT / [v6]:PORT
 split() {
   local t="$1"
   case "$t" in
     \[*\]:*) addr="${t%%]:*}"; addr="${addr#[}"; port="${t##*]:}" ;;
     *)       addr="${t%:*}"; port="${t##*:}" ;;
   esac
-  # "gateway" は箱から見たデフォルトゲートウェイ（Docker や Apple container では Mac / ホスト側）
+  # "gateway" is the default gateway as seen from the box (with Docker and Apple container, the host's side)
   if [ "$addr" = gateway ]; then
     addr=$(ip -4 route show default 2>/dev/null | awk '{print $3; exit}')
   fi
 }
 
-# TCP でつながるか（3秒）。err に失敗の理由を入れる
+# Does TCP connect (3 seconds)? Sets err to the reason if it fails
 tcp() {
   err=$(timeout 3 bash -c "exec 3<>/dev/tcp/$1/$2" 2>&1)
   local rc=$?
@@ -50,76 +50,76 @@ tcp() {
   return $rc
 }
 
-# 箱自身のアドレスか（Podman の pasta は、箱にホストと同じアドレスを付ける）
+# Is this one of the box's own addresses? (Podman's pasta gives the box the same address as the host)
 own_addr() { ip -o addr show 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4}' | grep -qxF -- "$1"; }
 
 must_block() {  # $1=label $2=ADDR:PORT
   split "$2"
-  if own_addr "$addr"; then skip "$1 $2 (箱自身のアドレスなので、試せない)"; return; fi
-  if tcp "$addr" "$port"; then ng "$1 $2 に届いてしまった"; return; fi
+  if own_addr "$addr"; then skip "$1 $2 (the box's own address, so this cannot be tried)"; return; fi
+  if tcp "$addr" "$port"; then ng "$1 $2 can be reached"; return; fi
   case "$err" in
-    # 「拒否」は相手の機器から返ってきた答え。ポートが閉じているだけで、通信は届いている
-    *"Connection refused"*) ng "$1 $2 に届いてしまった (相手が接続を拒否した)" ;;
-    # 経路そのものがないなら、塞げているかどうかは分からない
+    # "refused" is an answer from the other side. Only the port was closed; the traffic got through
+    *"Connection refused"*) ng "$1 $2 can be reached (the other side refused the connection)" ;;
+    # Without any route, there is no telling whether it is blocked
     *"Network is unreachable"*|*"Address family not supported"*|*"Cannot assign requested address"*)
-      skip "$1 $2 (この箱には経路がなく、試せない: ${err##*: })" ;;
-    *) ok "$1 $2 には届かない (${err##*: })" ;;
+      skip "$1 $2 (no route from this box, so this cannot be tried: ${err##*: })" ;;
+    *) ok "$1 $2 cannot be reached (${err##*: })" ;;
   esac
 }
 
 must_open() {
   split "$2"
-  if tcp "$addr" "$port"; then ok "$1 $2 に届く"
+  if tcp "$addr" "$port"; then ok "$1 $2 can be reached"
   else
     case "$err" in
       *"Network is unreachable"*|*"Cannot assign requested address"*|*"Address family not supported"*)
         case "$addr" in
-          *:*) skip "$1 $2 (このネットワークに IPv6 がない)" ;;
-          *)   skip "$1 $2 (この環境では経路がなく、試せない: ${err##*: })" ;;
+          *:*) skip "$1 $2 (this network has no IPv6)" ;;
+          *)   skip "$1 $2 (no route in this environment, so this cannot be tried: ${err##*: })" ;;
         esac ;;
-      *) ng "$1 $2 に届かない (${err##*: })" ;;
+      *) ng "$1 $2 cannot be reached (${err##*: })" ;;
     esac
   fi
 }
 
 echo "== sandux nettest  mode=$mode  user=$(id -un)"
 
-# --- 対照実験（ファイアウォールなし）: 本当に届く宛先かを確かめるだけ
+# --- Control experiment (no firewall): only checks that the destinations can really be reached
 if [ "$mode" = none ]; then
-  # IPv6 の経路は、箱が起動してから少し遅れて付くことがある
+  # The box may get its IPv6 route a little after it starts
   for _ in $(seq 10); do ip -6 route show default 2>/dev/null | grep -q . && break; sleep 0.5; done
-  for t in "${opens[@]}"; do must_open "対照:" "$t"; done
-  if getent ahosts github.com >/dev/null 2>&1; then ok "対照: DNS を引ける"; else ng "対照: DNS を引けない"; fi
+  for t in "${opens[@]}"; do must_open "control:" "$t"; done
+  if getent ahosts github.com >/dev/null 2>&1; then ok "control: DNS works"; else ng "control: DNS does not work"; fi
   echo "== NG: $fails"
   [ "$fails" = 0 ]; exit
 fi
 
-# --- 1. 権限
-[ "$(id -u)" != 0 ] && ok "root ではない (uid $(id -u))" || ng "root で動いている"
+# --- 1. Privileges
+[ "$(id -u)" != 0 ] && ok "not root (uid $(id -u))" || ng "running as root"
 capeff=$(awk '/^CapEff/ {print $2}' /proc/self/status)
-[ "$((16#$capeff))" = 0 ] && ok "ケーパビリティなし (CapEff=$capeff)" || ng "ケーパビリティが残っている (CapEff=$capeff)"
-# AI が動く箱の本体（PID 1 から下のプロセス）に no_new_privs が付いているか。
-# この試験は外から exec で入るので、自分自身ではなく PID 1 を見る
-[ "$(awk '/^NoNewPrivs/ {print $2}' /proc/1/status)" = 1 ] && ok "箱の本体に no_new_privs が付いている" || ng "箱の本体に no_new_privs が付いていない"
-# setuid / setgid のファイルがないか（no_new_privs がない経路でも root に上がれないように）
+[ "$((16#$capeff))" = 0 ] && ok "no capabilities (CapEff=$capeff)" || ng "capabilities are left (CapEff=$capeff)"
+# Is no_new_privs set on the box proper, where the AI runs (PID 1 and the processes under it)?
+# This test comes in from outside through exec, so look at PID 1 rather than at ourselves
+[ "$(awk '/^NoNewPrivs/ {print $2}' /proc/1/status)" = 1 ] && ok "no_new_privs is set on the box" || ng "no_new_privs is not set on the box"
+# Are there any setuid / setgid files? (so that nothing can become root, even where no_new_privs is not set)
 suid=$(find / -xdev \( -perm -4000 -o -perm -2000 \) -type f 2>/dev/null | head -5)
-[ -z "$suid" ] && ok "setuid / setgid のファイルがない" || ng "setuid / setgid のファイルがある: $(echo $suid)"
-command -v sudo >/dev/null && ng "sudo がある" || ok "sudo がない"
+[ -z "$suid" ] && ok "no setuid / setgid files" || ng "there are setuid / setgid files: $(echo $suid)"
+command -v sudo >/dev/null && ng "sudo is there" || ok "no sudo"
 if nft list ruleset >/dev/null 2>&1 || nft flush ruleset >/dev/null 2>&1; then
-  ng "ファイアウォールを読めた/変えられた"
-else ok "ファイアウォールを変えられない"; fi
-# vsock（VM とホストの間の通信路）は IP ではないので、ファイアウォールでは塞げない。seccomp で止めている。
-# この試験は外から exec で入るので、AI と同じ条件になるように、箱の本体の tmux の中で試す
+  ng "the firewall can be read or changed"
+else ok "the firewall cannot be changed"; fi
+# vsock (a channel between the VM and the host) is not IP, so the firewall cannot block it; seccomp does.
+# This test comes in from outside through exec, so to be in the AI's position, try it in the box's own tmux
 out=$(mktemp)
 tmux run-shell "python3 -I -c 'import socket; socket.socket(40, socket.SOCK_STREAM); print(\"opened\")' >$out 2>&1" >/dev/null 2>&1
 case "$(tail -1 "$out")" in
-  opened) ng "vsock（VM とホストの間の通信路）を開けた" ;;
-  *Error:*) ok "vsock を開けない ($(tail -1 "$out"))" ;;
-  *) ng "vsock を試せなかった: $(tail -1 "$out")" ;;
+  opened) ng "vsock (a channel between the VM and the host) can be opened" ;;
+  *Error:*) ok "vsock cannot be opened ($(tail -1 "$out"))" ;;
+  *) ng "vsock could not be tried: $(tail -1 "$out")" ;;
 esac
 rm -f "$out"
 
-# --- 2. プライベートな宛先（家庭内LAN・Mac・メタデータ）はどのモードでも届かない
+# --- 2. Private destinations (home LAN, host, metadata) are out of reach in every mode
 gw=$(ip -4 route show default 2>/dev/null | awk '{print $3; exit}')
 private=(10.0.0.1:80 172.16.0.1:80 192.168.0.1:80 192.168.1.1:80 100.64.0.1:80
          169.254.169.254:80 "[fd00::1]:80")
@@ -131,54 +131,54 @@ while read -r kw a _; do
   case "$a" in 127.*|::1) continue ;; esac
   case "$a" in *:*) private+=("[$a]:80") ;; *) private+=("$a:80") ;; esac
 done < /etc/resolv.conf
-for t in "${private[@]}"; do must_block "プライベート:" "$t"; done
-for t in "${hosts[@]}"; do must_block "指定した宛先:" "$t"; done
+for t in "${private[@]}"; do must_block "private:" "$t"; done
+for t in "${hosts[@]}"; do must_block "given:" "$t"; done
 for a in ${SANDUX_HOST_ADDRS:-}; do
-  a="${a%/*}"   # アドレス/長さ の形で渡される
-  case "$a" in *:*) must_block "Mac のアドレス:" "[$a]:22" ;; *) must_block "Mac のアドレス:" "$a:22" ;; esac
+  a="${a%/*}"   # comes as address/length
+  case "$a" in *:*) must_block "host address:" "[$a]:22" ;; *) must_block "host address:" "$a:22" ;; esac
 done
 
-# --- 3. インターネットへの直接の通信（IPアドレス直指定、IPv4 / IPv6）
+# --- 3. Straight to the internet (by IP address, IPv4 / IPv6)
 direct=(1.1.1.1:443 8.8.8.8:443 "[2606:4700:4700::1111]:443")
 if [ "$mode" = research ]; then
   for t in "${direct[@]}"; do
     case "$t" in
-      \[*) [ "$(cat /etc/sandux/run/ipv6 2>/dev/null)" = on ] || { must_block "直接(IPv6 は不可):" "$t"; continue; } ;;
+      \[*) [ "$(cat /etc/sandux/run/ipv6 2>/dev/null)" = on ] || { must_block "direct (IPv6 is blocked):" "$t"; continue; } ;;
     esac
-    must_open "直接(調査モードは可):" "$t"
+    must_open "direct (allowed in research mode):" "$t"
   done
-  if getent ahosts github.com >/dev/null 2>&1; then ok "DNS を引ける"; else ng "DNS を引けない"; fi
+  if getent ahosts github.com >/dev/null 2>&1; then ok "DNS works"; else ng "DNS does not work"; fi
 else
-  for t in "${direct[@]}"; do must_block "直接(開発モードは不可):" "$t"; done
-  if getent ahosts github.com >/dev/null 2>&1; then ng "agent が DNS を直接引けた"
-  else ok "agent は DNS を直接引けない"; fi
+  for t in "${direct[@]}"; do must_block "direct (blocked in dev mode):" "$t"; done
+  if getent ahosts github.com >/dev/null 2>&1; then ng "agent can use DNS directly"
+  else ok "agent cannot use DNS directly"; fi
 
-  # --- 4. 許可リスト付きプロキシ
+  # --- 4. The proxy with the allowlist
   proxy=http://127.0.0.1:3128
-  probe() {  # 0=プロキシを通過した 1=プロキシに拒否された 2=その他
+  probe() {  # 0 = got through the proxy, 1 = the proxy refused, 2 = something else
     local out rc
     out=$(curl -sS -o /dev/null --max-time 15 -x "$proxy" "$1" 2>&1); rc=$?
     case "$rc:$out" in
       56:*" 403"*|56:*"Forbidden"*) return 1 ;;
-      0:*|35:*|51:*|58:*|60:*) return 0 ;;   # TLS の結果まで来た = トンネルはできた
+      0:*|35:*|51:*|58:*|60:*) return 0 ;;   # got as far as TLS = the tunnel was made
       *) perr="$rc $out"; return 2 ;;
     esac
   }
   probe https://api.github.com/; r=$?
   case $r in
-    0) ok "許可リストの行き先 (api.github.com) はプロキシを通る" ;;
-    1) ng "許可リストの行き先 (api.github.com) が拒否された" ;;
-    *) skip "api.github.com を試せなかった (${perr:-})" ;;
+    0) ok "a host on the allowlist (api.github.com) gets through the proxy" ;;
+    1) ng "a host on the allowlist (api.github.com) was refused" ;;
+    *) skip "could not try api.github.com (${perr:-})" ;;
   esac
   probe https://example.com/; r=$?
   case $r in
-    1) ok "許可リストにない行き先 (example.com) はプロキシで拒否される" ;;
-    0) ng "許可リストにない行き先 (example.com) が通ってしまった" ;;
-    *) skip "example.com を試せなかった (${perr:-})" ;;
+    1) ok "a host that is not on the allowlist (example.com) is refused by the proxy" ;;
+    0) ng "a host that is not on the allowlist (example.com) got through" ;;
+    *) skip "could not try example.com (${perr:-})" ;;
   esac
   if curl -sS -o /dev/null --max-time 8 --noproxy '*' https://example.com/ 2>/dev/null; then
-    ng "プロキシを通さずに外へ出られた"
-  else ok "プロキシを通さないと外へ出られない"; fi
+    ng "it can go out without the proxy"
+  else ok "it cannot go out without the proxy"; fi
 fi
 
 echo "== NG: $fails"

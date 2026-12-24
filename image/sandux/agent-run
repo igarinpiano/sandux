@@ -1,9 +1,9 @@
 #!/bin/bash
-# 箱の中で、渡された作業を1回だけ実行する（agent ユーザー、tmux の "run" ウィンドウで動く）。
-#   ~/.sandux-run/task     … Claude Code に渡す依頼文
-#   ~/.sandux-run/command  … 代わりに実行するシェルのコマンド（試験用など）
-#   ~/.sandux-run/env      … SANDUX_PERMISSION_MODE / SANDUX_BUDGET_USD
-# 終わると ~/.sandux-run/exit に終了コードを書く。外の bin/sandux はそれを待つ
+# Runs the task it was given, once, inside the box (as the agent user, in the tmux window "run").
+#   ~/.sandux-run/task     the request for Claude Code
+#   ~/.sandux-run/command  a shell command to run instead (for testing and so on)
+#   ~/.sandux-run/env      SANDUX_PERMISSION_MODE / SANDUX_BUDGET_USD
+# At the end it writes the exit code to ~/.sandux-run/exit, which bin/sandux is waiting for outside
 set -uo pipefail
 d="$HOME/.sandux-run"
 # shellcheck disable=SC1091
@@ -14,16 +14,16 @@ say() { printf '%s\n' "$*" | tee -a "$d/log"; }
 
 say "== sandux run: $(date '+%F %T')"
 if [ -f "$d/command" ]; then
-  say "== コマンドを実行します"
+  say "== running the command"
   bash "$d/command" 2>&1 | tee -a "$d/log"
   rc=${PIPESTATUS[0]}
 else
   mode="${SANDUX_PERMISSION_MODE:-auto}"
-  # 依頼文は標準入力で渡す（"- README を直す" のように - で始まると、引数ではオプションと間違えられる）
+  # The request goes in through standard input (as an argument, one that starts with "- " would be taken for an option)
   args=(-p --permission-mode "$mode" --output-format stream-json --verbose)
   [ -n "${SANDUX_BUDGET_USD:-}" ] && args+=(--max-budget-usd "$SANDUX_BUDGET_USD")
-  say "== Claude Code（許可の扱い: ${mode}、費用の上限: \$${SANDUX_BUDGET_USD:-なし}）"
-  # 生のログは stream.jsonl に残し、画面には読みやすくした行だけを出す
+  say "== Claude Code (permission mode: $mode, cost limit: \$${SANDUX_BUDGET_USD:-none})"
+  # Keep the raw log in stream.jsonl, and show only lines made easy to read
   claude "${args[@]}" < "$d/task" 2>&1 | tee "$d/stream.jsonl" | jq -R -r --unbuffered '
     . as $line |
     (fromjson? | objects) // {type: "raw"} |
@@ -33,10 +33,10 @@ else
         elif .type == "tool_use" then "▶ \(.name) \(.input | tostring | .[0:300])"
         else empty end)
     elif .type == "result" then
-      "\n== 終了 (\(.subtype // "?"))  費用: $\(.total_cost_usd // "?")  ターン: \(.num_turns // "?")\n\(.result // "")"
-    elif .type == "raw" then $line     # 起動時のエラーなど、JSON でない行
+      "\n== finished (\(.subtype // "?"))  cost: $\(.total_cost_usd // "?")  turns: \(.num_turns // "?")\n\(.result // "")"
+    elif .type == "raw" then $line     # lines that are not JSON, such as errors at startup
     else empty end' | tee -a "$d/log"
   rc=${PIPESTATUS[0]}
 fi
-say "== 終了コード $rc"
+say "== exit code $rc"
 echo "$rc" > "$d/exit"

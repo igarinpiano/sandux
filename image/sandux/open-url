@@ -1,7 +1,7 @@
 #!/bin/bash
-# 箱の中のプログラムが URL を開くときに呼ばれる（環境変数 BROWSER）。
-# Claude のログインは箱のブラウザで開かない。ログインした状態を箱の中の AI が使えてしまううえ、開発モードでは
-# 行き先が許可リストになく、開けない。失敗を返すと、Claude Code が URL を端末に出すので、Mac のブラウザで開いてもらう
+# Called when a program in the box opens a URL (the BROWSER environment variable).
+# Do not open Claude's login in the box's browser: the AI in the box could use the logged-in state, and in dev mode the
+# host is not on the allowlist anyway. When this fails, Claude Code prints the URL for you to open in your own browser
 case "${1:-}" in
   https://claude.com/*|https://claude.ai/*|https://platform.claude.com/*|https://console.anthropic.com/*) exit 1 ;;
 esac

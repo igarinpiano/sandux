@@ -1,5 +1,5 @@
-// 画面（noVNC）のコピーと貼り付けを、本物のブラウザで確かめる。tests/clipboard.sh から呼ばれる
-//   node clipboard.cjs URL パスワード mac|other 箱の名前
+// Tests copy and paste on the screen (noVNC) in a real browser. Called from tests/clipboard.sh
+//   node clipboard.cjs URL PASSWORD mac|other BOX
 const { execSync } = require('child_process');
 let pw_;
 try {
@@ -14,7 +14,7 @@ const cli = process.env.SANDUX_BACKEND || 'docker';
 const sh = (c) => execSync(`${cli} exec --user agent ${box} ${c}`).toString();
 const last = () => sh('tmux capture-pane -p -t main').trimEnd().split('\n').pop();
 let bad = 0;
-// 画面につながらなかったときに理由が分かるように、ブラウザで起きたことを控えておき、失敗したら出す
+// Keep a record of what happened in the browser, and print it on failure, to see why the screen did not connect
 let page;
 const seen = [],
   t0 = Date.now();
@@ -60,14 +60,14 @@ const t = (n, ok, d) => {
   watch(p);
   const err = [];
   p.on('pageerror', (e) => err.push(e.message));
-  // 読み込みの途中で通信が切れても（箱の起動直後に、Chrome がネットワークの変化と見なして切ることがある）、画面が出る
+  // Even if loading is cut off halfway (right after a box starts, Chrome may take that for a network change), the screen appears
   let cut = 0;
   await p.route('**/core/rfb.js', (r) => (cut++ ? r.continue() : r.abort('internetdisconnected')));
   await p.goto(url);
   await p.fill('#noVNC_password_input', pw);
   await p.keyboard.press('Enter');
   await p.waitForTimeout(3000);
-  t('読み込みが途中で切れても、読み直して画面が出る', cut >= 2, cut);
+  t('if loading is cut off halfway, it reloads and the screen appears', cut >= 2, cut);
   const cv = await p.locator('canvas').first().boundingBox();
   const X = (x) => cv.x + (x * cv.width) / 1600,
     Y = (y) => cv.y + (y * cv.height) / 900;
@@ -81,7 +81,7 @@ const t = (n, ok, d) => {
     await p.mouse.up();
     await p.waitForTimeout(900);
   };
-  // Linux のブラウザでは Cmd+C/V が効かないので、Mac のブラウザがすることを代わりに起こす
+  // Cmd+C/V do nothing in a browser on Linux, so do what a browser on a Mac would do
   const V = async (s) => {
     if (!mac) {
       await p.keyboard.press('Control+Shift+V');
@@ -117,50 +117,50 @@ const t = (n, ok, d) => {
   sh(`tmux send-keys -t main "clear; echo 箱の文字-from-box" Enter`);
   await p.waitForTimeout(800);
   await drag();
-  t('選んだだけでは、Mac のクリップボードは変わらない', (await getClip()) === 'MAC-SECRET', await getClip());
+  t('selecting alone does not change your clipboard', (await getClip()) === 'MAC-SECRET', await getClip());
   const status = () => p.evaluate(() => document.getElementById('noVNC_status').textContent);
   const st0 = await status();
   t(
-    '選び終えると、選べたことを中身つきで知らせる',
-    /C を押すとコピーします.*まだコピーしていません.*箱の文字/.test(st0),
+    'after selecting, it says that it worked and shows the text',
+    /C to copy \(selected, but not copied yet.*箱の文字/.test(st0),
     st0,
   );
   await C();
   t(
-    'ふつうのドラッグで選び、キーでコピーできる（日本語も）',
+    'text can be selected with an ordinary drag and copied with the key (Japanese too)',
     (await getClip()).includes('箱の文字-from-box'),
     await getClip(),
   );
   const st = await status();
-  t('コピーした中身を表示する', /^コピーしました.*箱の文字/.test(st), st);
-  // 箱の中のプログラムも「選択」を起こせる。使う人が操作していないときは、知らせを出さない
+  t('it shows what was copied', /^Copied \(.*箱の文字/.test(st), st);
+  // Programs in the box can cause a "selection" too. Show nothing when the user did not do anything
   await p.waitForTimeout(1600);
   sh('tmux set-buffer -w FROM-THE-AGENT');
   await p.waitForTimeout(900);
   const got = await p.evaluate(() => document.getElementById('noVNC_clipboard_text').value);
   const st2 = await status();
-  t('箱が勝手に選んでも、知らせを出さない', got === 'FROM-THE-AGENT' && !st2.includes('AGENT'), [got, st2]);
+  t('if the box selects something by itself, it shows nothing', got === 'FROM-THE-AGENT' && !st2.includes('AGENT'), [got, st2]);
   const s1 = '貼り付け-ABC 123';
   await setClip(s1);
   sh('tmux send-keys -t main C-c');
   await p.waitForTimeout(400);
   const before = last();
-  t('Mac でコピーしただけでは、箱に入らない', !before.includes('ABC'), before);
+  t('copying on your own machine alone puts nothing into the box', !before.includes('ABC'), before);
   await V(s1);
-  t('キーで端末に貼り付けられる（日本語も）', last().endsWith('$ ' + s1), last());
+  t('the key pastes into the terminal (Japanese too)', last().endsWith('$ ' + s1), last());
   await p.keyboard.type('xyz');
   await p.waitForTimeout(500);
-  t('貼り付けのあとも、ふつうに打てる', last().endsWith(s1 + 'xyz'), last());
+  t('typing works as usual after pasting', last().endsWith(s1 + 'xyz'), last());
   await p.keyboard.press('Control+c');
   await p.waitForTimeout(400);
-  t('Ctrl+C は、これまでどおり箱に届く', /\$\s*$/.test(last()), last());
+  t('Ctrl+C reaches the box as before', /\$\s*$/.test(last()), last());
   sh(
     'sh -c "printf %s \\"<title>SANDUX-TEST</title><body style=margin:0><textarea id=a style=width:900px;height:400px autofocus></textarea>\\" > /tmp/t.html"',
   );
   execSync(
     `${cli} exec -d --user agent ${box} chromium --no-first-run --user-data-dir=/tmp/cprof --window-position=600,0 --window-size=1000,800 file:///tmp/t.html`,
   );
-  // 窓が出てから操作する（出るまでの時間は、機械の混み具合で変わる）
+  // Wait for the window before using it (how long it takes depends on how busy the machine is)
   const windows = () => sh(`sh -c "DISPLAY=:1 xwininfo -root -tree"`);
   for (let i = 0; i < 60 && !windows().includes('SANDUX-TEST'); i++) await p.waitForTimeout(500);
   note(`windows:\n${windows().replace(/^/gm, '        ')}`);
@@ -176,8 +176,8 @@ const t = (n, ok, d) => {
   await p.keyboard.press('Control+a');
   await p.waitForTimeout(900);
   await C();
-  t('箱の Chromium でも、貼り付けとコピーができる', (await getClip()) === s2 + 'Z', await getClip());
-  t('画面のエラーがない', err.length === 0, err);
+  t('paste and copy work in the box\'s Chromium too', (await getClip()) === s2 + 'Z', await getClip());
+  t('no errors on the page', err.length === 0, err);
   if (bad) await explain();
   await b.close();
   process.exit(bad);
