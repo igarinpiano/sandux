@@ -22,26 +22,57 @@ Sandux の名前は、Sandbox と Linux を合わせたものから来ていま�
 | 日本語 | Noto CJK フォント |
 | 権限 | 一般ユーザー `agent`、`sudo` なし |
 
+## 入れる・消す
+
+```sh
+git clone https://github.com/igarinpiano/sandux && cd sandux
+./install.sh                     # 入れる
+sandux update                    # sandux と箱のイメージを新しくする
+sandux uninstall --dry-run       # 消えるものを見るだけ（何も消さない）
+sandux uninstall                 # 全部消す（消すものを見せて、確認してから）
+```
+
+リポジトリを公開したあとは、クローンなしで `curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash`
+でも入れられます。
+
+管理者の権限は使いません。シェルの設定も書き換えません（`~/.local/bin` に PATH が通っていなければ、通し方を表示します）。
+入れずに、クローンの中の `bin/sandux` をそのまま使うこともできます。
+
+`sandux update` は、入れたときと同じところから新しくします。クローンから入れたなら、そのクローンを `git pull` して入れ直し、
+公開後に `curl` で入れたなら GitHub から取ってきます。どちらも、続けて `sandux pull` でイメージも新しくします。
+名前付きの箱は前のイメージのままなので、必要なものを取り出してから `sandux reset 名前` で作り直してください。
+
+| 置くもの | 場所 | `sandux uninstall` で |
+|---|---|---|
+| 本体 | `~/.local/share/sandux/` | 消える |
+| 呼び出し口（本体へのリンク） | `~/.local/bin/sandux` | 消える |
+| 箱の記録、パスワード、`run` で受け取った差分 | `~/.local/state/sandux/` | 消える |
+| 箱とイメージ | Apple container / Docker / Podman の中 | sandux のものだけ消える |
+| 箱を動かすもの（Apple container など） | 自分で入れる | 残る。消し方を表示する |
+
+消したあとに残るのは、自分で通した PATH の設定、ghcr.io へのログイン、イメージを作ったときの一時的な控え
+（Docker のビルドキャッシュなど。ほかの用途のものと区別できないので触りません）です。
+
 ## 使い方
 
 ```sh
-bin/sandux pull                  # 自動ビルドのイメージを取ってくる（初回はログインが要る。下の「イメージ」）
-bin/sandux build                 # 取ってくる代わりに、手元で作る（数分）
-bin/sandux                       # 箱を起動（使い捨て・開発モード）。画面が開く
-bin/sandux --mode research       # 調査モード（Web 自由）で起動
-bin/sandux start --name lab      # 名前付き。止めても残り、次回は続きから
-bin/sandux view                  # 画面の URL とパスワードを出して開く
-bin/sandux shell                 # 箱の端末（tmux）に入る
-bin/sandux stop                  # 止める（使い捨ての箱は消える）
-bin/sandux reset lab             # 名前付きの箱を消して初期化
-bin/sandux list                  # 一覧
-bin/sandux test-net              # 通信の遮断を実測する
-bin/sandux run "やること"          # 作業を任せる（下の「作業を任せる」）
+sandux pull                  # 自動ビルドのイメージを取ってくる（初回はログインが要る。下の「イメージ」）
+sandux build                 # 取ってくる代わりに、手元で作る（数分）
+sandux                       # 箱を起動（使い捨て・開発モード）。画面が開く
+sandux --mode research       # 調査モード（Web 自由）で起動
+sandux start --name lab      # 名前付き。止めても残り、次回は続きから
+sandux view                  # 画面の URL とパスワードを出して開く
+sandux shell                 # 箱の端末（tmux）に入る
+sandux stop                  # 止める（使い捨ての箱は消える）
+sandux reset lab             # 名前付きの箱を消して初期化
+sandux list                  # 一覧
+sandux test-net              # 通信の遮断を実測する
+sandux run "やること"          # 作業を任せる（下の「作業を任せる」）
 ```
 
 - 名前付きの箱のモードは、最初に起動したときのまま変わりません。違う `--mode` を付けて再開しようとすると断ります。
   `tmp-` で始まる名前は使い捨ての箱用なので使えません。
-- sandux を更新したら `bin/sandux pull`（か `build`）でイメージも新しくしてください。前の版で作った名前付きの箱には
+- sandux を更新したら `sandux pull`（か `build`）でイメージも新しくしてください。前の版で作った名前付きの箱には
   修正が入らないので、必要なものを取り出してから `reset` で作り直します（起動時にも知らせます）。
 - `ANTHROPIC_API_KEY` か `CLAUDE_CODE_OAUTH_TOKEN`（`claude setup-token` で作る）が設定されていれば、
   その値だけを箱に渡します。箱の中の AI から読めるので、**専用のものを短期間・低予算で**使い、
@@ -50,7 +81,7 @@ bin/sandux run "やること"          # 作業を任せる（下の「作業を
   パスワードは `~/.local/state/sandux/<箱>/vnc-password` に置きます。
 - **コピーと貼り付け**: 画面の中では、文字をドラッグして選んで `Cmd+C`、貼り付けは `Cmd+V` です（Mac 以外は
   `Ctrl+Shift+C` / `Ctrl+Shift+V`）。箱の端末でも Chromium でも使えます。端末では、マウスを離すと選んだ色が消えますが、
-  選べています（画面の上に「選びました」と出ます）。自動の同期はしません。Mac のクリップボードが
+  選べているので、そのまま `Cmd+C` を押してください（選んだだけではコピーされません。画面の上にもそう出ます）。自動の同期はしません。Mac のクリップボードが
   箱に渡るのは `Cmd+V` を押したとき、書き換わるのは `Cmd+C` を押したときだけです。箱からコピーした文字には AI が仕込んだ
   ものが混ざることもあるので、Mac のターミナルに貼る前に中身を確かめてください。
 - **Claude Code へのログイン**: 上のトークンを渡していれば要りません。渡していないときは、箱の端末に出る URL を `c` →
@@ -86,14 +117,14 @@ GitHub Actions が、`main` が変わったときと毎週月曜にイメージ�
 docker login ghcr.io -u igarinpiano                            # Linux（Podman なら podman login）
 container registry login --username igarinpiano ghcr.io        # Mac（キーチェーンに保存される）
 
-bin/sandux pull                      # 最新を取ってくる
-bin/sandux pull 20261223-0a1b2c3     # 前の版に戻す（名前は Actions の publish の結果に出る）
+sandux pull                      # 最新を取ってくる
+sandux pull 20261223-0a1b2c3     # 前の版に戻す（名前は Actions の publish の結果に出る）
 ```
 
 - 自動ビルドのたびに、Chromium などの Debian のパッケージ、Claude Code（`stable`）、Playwright CLI、mise が新しくなります。
   npm から入れるものは、公開から3日たった版に限ります。入っている版は、箱の中の `/etc/sandux/versions` で分かります
 - 固定しているのは土台の Debian イメージだけです。上げるときは `Containerfile` の `BASE_IMAGE` を書き換えます
-- 手元で新しく作り直すときは `bin/sandux build --pull`（付けないと、前に作ったときの Chromium などが再利用されます）
+- 手元で新しく作り直すときは `sandux build --pull`（付けないと、前に作ったときの Chromium などが再利用されます）
 - トークンが要らなくなったら、GitHub で取り消し、`docker logout ghcr.io` / `container registry logout ghcr.io` で消します
 
 ## 作業を任せる（run / diff / apply）
@@ -101,9 +132,9 @@ bin/sandux pull 20261223-0a1b2c3     # 前の版に戻す（名前は Actions �
 ```sh
 cd ~/src/myproject                       # git リポジトリの中で
 export CLAUDE_CODE_OAUTH_TOKEN=...       # claude setup-token で作ったもの（または ANTHROPIC_API_KEY）
-bin/sandux run "README の誤字を直して、テストを足して"
-bin/sandux diff                          # 受け取った差分の一覧と注意点
-bin/sandux apply                         # 確かめてから作業フォルダに取り込む（コミットはしない）
+sandux run "README の誤字を直して、テストを足して"
+sandux diff                          # 受け取った差分の一覧と注意点
+sandux apply                         # 確かめてから作業フォルダに取り込む（コミットはしない）
 ```
 
 1. **コミット済みの内容だけ**を新しい使い捨ての箱にコピーします（`git archive HEAD`）。`.git` や、
@@ -134,8 +165,8 @@ Linux では Docker（または Podman）を使います。コマンドは Mac �
 
 ```sh
 sudo apt install docker.io        # または podman（root なしでも動く）
-bin/sandux build
-SANDUX_BACKEND=podman bin/sandux  # Podman を使うとき（指定しなければ Docker）
+sandux build
+SANDUX_BACKEND=podman sandux  # Podman を使うとき（指定しなければ Docker）
 ```
 
 ### VPS で動かすとき
@@ -145,12 +176,12 @@ SANDUX_BACKEND=podman bin/sandux  # Podman を使うとき（指定しなけれ�
 - 画面は VPS の `127.0.0.1` だけで公開されます（インターネットには出しません）。Mac から SSH の転送で開きます。
 
   ```sh
-  ssh user@vps 'cd sandux && SANDUX_NO_OPEN=1 bin/sandux start'   # 画面のポート（例 6080）とパスワードが出る
+  ssh user@vps 'cd sandux && SANDUX_NO_OPEN=1 sandux start'   # 画面のポート（例 6080）とパスワードが出る
   ssh -N -L 6080:127.0.0.1:6080 user@vps                         # 開いたままにする
   open 'http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale'
   ```
 
-- 端末だけでよければ `ssh -t user@vps 'cd sandux && bin/sandux shell'` で tmux に入れます。SSH を切っても作業は続きます。
+- 端末だけでよければ `ssh -t user@vps 'cd sandux && sandux shell'` で tmux に入れます。SSH を切っても作業は続きます。
 - VPS 自身のアドレス（公開 IP を含む）は起動時に集めて、箱から届かないようにします。クラウドのメタデータ
   （169.254.169.254 や Azure の 168.63.129.16）も塞ぎます。
 - 箱は VPS の上で動くので、VPS のファイルや SSH 鍵は渡しません（Mac と同じく、渡すのは Claude のキーかトークンだけ）。
@@ -163,7 +194,7 @@ SANDUX_BACKEND=podman bin/sandux  # Podman を使うとき（指定しなけれ�
 | Linux x86_64 + Podman（root なし） | CI で同じ確認 |
 | Linux arm64 + Docker | CI（本物の arm64、Ubuntu 24.04）で同じ確認 |
 | Mac（Apple container） | M4 MacBook Air（macOS 27.2.1）でビルドと遮断の実測。IPv6 のある回線で、Mac の IPv4 / IPv6 アドレスと家庭内LANに届かないことを確認（2026年12月22日）。画面（noVNC）、Chromium、名前付きの箱の再開、`run` / `apply`、vsock を開けないことも確認（2026年12月23日。IPv6 のある回線でも確認）。ビルドには空きが20GBほど要る |
-| Windows | まだ。WSL2 の Ubuntu の中から Docker で `bin/sandux` を動かせば、Linux とほぼ同じになる想定。PowerShell から直接は使えない（起動スクリプトが bash のため） |
+| Windows | まだ。WSL2 の Ubuntu の中から Docker で `sandux` を動かせば、Linux とほぼ同じになる想定。PowerShell から直接は使えない（起動スクリプトが bash のため） |
 
 ## 2つのモードと通信ルール
 
@@ -225,11 +256,11 @@ Mac の `localhost` だけで待ち受けているサービスは、そもそも
 - Mac での画面（noVNC）、Chromium、名前付きの箱の再開、`run` / `apply` も M4 MacBook Air で確認（2026年12月23日）。
   IPv6 のある回線で、箱からの IPv6 の通信が断られることと、塞ぐアドレスを入れ替えられることも確認
 - Mac での `sandux pull` も M4 MacBook Air で確認（2026年12月23日）
-- 画面のコピーと貼り付け（Cmd+C / Cmd+V）は、GitHub の Mac で、本物の Safari と Chrome に実際のキーを送って確認
+- 画面のコピーと貼り付け（Cmd+C / Cmd+V）は、M4 MacBook Air の Safari で、本物の箱につないで確認（2026年12月24日）。
+  変えたときに気づけるよう、GitHub の Mac でも、本物の Safari と Chrome に実際のキーを送って確認
   （`tests/mac/`。箱の代わりに偽の画面サーバーを使う）
 - 別のネットワークに移ったときの自動の合わせ直しと、IPv6 で外へ出ないことは、Linux（Docker）の CI で確認（`tests/lan.sh`）
-- **まだ**: Mac で、実際に別の Wi-Fi に移ったときの合わせ直し。Mac で、本物の箱につないだコピーと貼り付け。
-  M4 Mac での RAM / CPU の測り直し。`container build` でのベースの取り直し
+- **まだ**: Mac で、実際に別の Wi-Fi に移ったときの合わせ直し。  M4 Mac での RAM / CPU の測り直し。`container build` でのベースの取り直し
 
 ## 安全の境界
 
@@ -240,7 +271,7 @@ Mac の `localhost` だけで待ち受けているサービスは、そもそも
 - この機械の `/etc/hosts` と、`HTTPS_PROXY` などのプロキシの環境変数は箱に渡さない（Podman は既定で渡すので、止めている）
 - SSH 鍵・Git の認証・Mac の環境変数は渡さない（渡すのは `ANTHROPIC_API_KEY` か `CLAUDE_CODE_OAUTH_TOKEN` だけ）
 - 箱のブラウザでは個人アカウントにログインしない
-- イメージは作った時点で止まる。`bin/sandux pull`（か `build --pull`）で定期的に新しくし、名前付きの箱も作り直す
+- イメージは作った時点で止まる。`sandux pull`（か `build --pull`）で定期的に新しくし、名前付きの箱も作り直す
 - 調査モードでは、ルーターのインターネット側のアドレスや、クラウドで VM に外から割り当てられた公開 IP（VM 自身には
   見えない）は、ふつうのインターネットの宛先と区別できず、塞げない
 - `sandux shell` は、自分の端末を箱の中の tmux につなぐ。箱が端末に送る文字は止められないので、心配なら画面（noVNC）を使う
@@ -252,6 +283,7 @@ Mac の `localhost` だけで待ち受けているサービスは、そもそも
 Containerfile              イメージ（Claude Code 以外）
 Containerfile.claude       その上に Claude Code を入れて仕上げる（手元だけで使う）
 bin/sandux                 起動用スクリプト（のちに Rust 製 CLI に置き換える予定）
+install.sh                 入れる・新しくする（消すのは sandux uninstall）
 image/sandux/entrypoint    箱の最初のプロセス（ファイアウォール → プロキシ → 権限を捨てる）
 image/sandux/firewall      nftables のルール
 image/sandux/session       デスクトップ（Xvnc / openbox / xterm+tmux / noVNC）
@@ -265,6 +297,7 @@ image/novnc/               画面（noVNC）に足すコピーと貼り付けの
 image/etc/                 許可リストと tinyproxy の設定
 .github/workflows/         PR の確認（ci.yml）と、イメージの自動ビルド（publish.yml）
 tests/smoke.sh             イメージの動作確認（CI）
+tests/install.sh           入れる・新しくする・消すの確認（使い捨てのホームで試す）
 tests/diff.sh              diff / apply の確認（箱なしで動く）
 tests/clipboard.sh         画面のコピーと貼り付けの確認（本物のブラウザで動かす）
 tests/mac/run.sh           同じことを Mac の Safari と Chrome で試す（GitHub の Mac 用。Mac のクリップボードを書き換える）

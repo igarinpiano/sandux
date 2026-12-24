@@ -30,7 +30,7 @@ let touched = -Infinity;
 for (const type of ['mouseup', 'keyup']) window.addEventListener(type, () => { touched = performance.now(); }, true);
 const selected = (text) => {
     if (!text.trim() || performance.now() - touched > 1500) return;
-    show(`選びました（${count(text)}）。${mac ? 'Cmd+C' : 'Ctrl+Shift+C'} でコピーできます: ${brief(text)}`, 4000);
+    show(`${mac ? 'Cmd+C' : 'Ctrl+Shift+C'} を押すとコピーします（選んだだけで、まだコピーしていません・${count(text)}）: ${brief(text)}`, 5000);
 };
 const receive = UI.clipboardReceive;
 UI.clipboardReceive = (e) => { receive(e); selected(e.detail.text); };

@@ -22,7 +22,7 @@ else
   # 依頼文は標準入力で渡す（"- README を直す" のように - で始まると、引数ではオプションと間違えられる）
   args=(-p --permission-mode "$mode" --output-format stream-json --verbose)
   [ -n "${SANDUX_BUDGET_USD:-}" ] && args+=(--max-budget-usd "$SANDUX_BUDGET_USD")
-  say "== Claude Code（許可の扱い: $mode、費用の上限: \$${SANDUX_BUDGET_USD:-なし}）"
+  say "== Claude Code（許可の扱い: ${mode}、費用の上限: \$${SANDUX_BUDGET_USD:-なし}）"
   # 生のログは stream.jsonl に残し、画面には読みやすくした行だけを出す
   claude "${args[@]}" < "$d/task" 2>&1 | tee "$d/stream.jsonl" | jq -R -r --unbuffered '
     . as $line |

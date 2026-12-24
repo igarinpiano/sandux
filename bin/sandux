@@ -60,6 +60,12 @@ sandux — AIエージェント用の隔離された Linux の箱
   sandux test-net [--lan ADDR:PORT]...
                                    通信の遮断を実測する（Mac 側に待ち受けを立てて試す）
 
+  sandux version                   版を出す
+  sandux update                    sandux と箱のイメージを新しくする（install.sh で入れたとき）
+  sandux uninstall                 箱、イメージ、受け取った差分、sandux 自身を全部消す（消すものを見せて確認する）
+      --dry-run                    消すものを見せるだけで、何も消さない
+      --yes                        確認せずに消す
+
   BOX を省くと、動いている箱が1つならそれを使います。
   ANTHROPIC_API_KEY か CLAUDE_CODE_OAUTH_TOKEN（claude setup-token で作る）が設定されていれば、
   その値だけを箱に渡します（専用の短期のものを推奨）。
@@ -76,8 +82,13 @@ backend() {
   if command -v podman >/dev/null 2>&1; then echo podman; return; fi
   die "no container runtime found (Apple container, docker or podman)"
 }
-BACKEND="$(backend)"
+case "${1:-}" in
+  help|-h|--help|version|--version) BACKEND=none ;;            # 箱を動かすものがなくても使える
+  update|uninstall) BACKEND="$(backend 2>/dev/null)" || BACKEND=none ;;
+  *) BACKEND="$(backend)" ;;
+esac
 case "$BACKEND" in
+  none)   CLI=false ;;
   apple)  CLI=container ;;
   docker) CLI=docker ;;
   podman) CLI=podman ;;
@@ -937,12 +948,12 @@ show_changes() {  # show_changes DIR
       *) [ "$old" = "$new" ] || note="種類や権限の変更 $old → $new" ;;
     esac
     case "$new" in
-      120000) note="${note:+$note・}リンク"
+      120000) note="${note:+${note}・}リンク"
               w "シンボリックリンク（指す先を確かめる）" "$path -> $(cat "$dir/links/$n")" ;;
-      160000) note="${note:+$note・}サブモジュール"
+      160000) note="${note:+${note}・}サブモジュール"
               w "サブモジュール、または箱の中で作られた別の git リポジトリ（中身は差分に入っていない）" ;;
       100755) if [ "$st" != A ] && [ "$old" = 100755 ]; then w "実行ファイルの中身が変わった"
-              else note="${note:+$note・}実行可"; w "実行ファイル（実行権限）が増えた・変わった"; fi ;;
+              else note="${note:+${note}・}実行可"; w "実行ファイル（実行権限）が増えた・変わった"; fi ;;
     esac
     [ "$add" != - ] || [ "$new" = 000000 ] || w "バイナリファイル（中身を確かめられない）"
     if [ "$new" != 000000 ]; then
@@ -1010,9 +1021,139 @@ cmd_apply() {
   echo "取り込みました（まだコミットしていません。git diff で確かめてください）"
 }
 
+# ---------------------------------------------------------------- install
+# install.sh が置く場所。中身は、のちに Rust 製の実行ファイルに置き換える（呼び出し口の LINK は変えない）
+APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/sandux"
+LINK="$HOME/.local/bin/sandux"
+
+cmd_version() {
+  local v=""
+  if [ -f "$SANDUX_ROOT/VERSION" ]; then v="$(cat "$SANDUX_ROOT/VERSION")"
+  else v="$(git -C "$SANDUX_ROOT" rev-parse --short=7 HEAD 2>/dev/null)-clone" || v=""; fi
+  echo "sandux ${v:-unknown}"
+}
+
+OUR_LABEL=label=org.opencontainers.image.source=https://github.com/igarinpiano/sandux   # Containerfile の LABEL
+
+our_images() {  # sandux が作った・取ってきたイメージ
+  local ref
+  case "$BACKEND" in
+    apple) "$CLI" image list --quiet 2>/dev/null ;;
+    *)     "$CLI" image ls --format '{{.Repository}}:{{.Tag}}' 2>/dev/null ;;
+  esac | sort -u | while IFS= read -r ref; do
+    case "${ref#docker.io/library/}" in
+      "$IMAGE"|"localhost/$IMAGE"|"$BASE_TAG"|"localhost/$BASE_TAG"|"$REMOTE_IMAGE":*) echo "$ref" ;;
+    esac
+  done || true
+}
+
+# 入れたときと同じところから、本体を新しくし、新しくなった本体でイメージも新しくする
+cmd_update() {
+  [ $# -eq 0 ] || die "usage: sandux update"
+  [ "$SANDUX_ROOT" = "$APP_DIR" ] ||
+    die "クローンの中のものを直接使っています。git pull で新しくしてから、sandux pull を実行してください"
+  local src tmp branch
+  src="$(cat "$APP_DIR/SOURCE" 2>/dev/null || echo web)"
+  export SANDUX_UPDATING=1
+  if [ "$src" != web ]; then
+    [ -f "$src/install.sh" ] ||
+      die "入れたときのクローンが見つかりません: ${src}（別のクローンの ./install.sh を実行すれば、そこから新しくします）"
+    # ほかのブランチを開いているときに進めると、作業中のものが入ったり、main の新しい版が入らなかったりする
+    branch="$(git -C "$src" symbolic-ref --short -q HEAD || true)"
+    [ "$branch" = main ] || die "クローンが main を開いていません（いまは ${branch:-どのブランチでもない状態}）。
+  次を実行してから、やり直してください: git -C '$src' switch main"
+    info "updating the clone $src"
+    # --ff-only: 手元の変更があって単純に進められないときは、何も変えずに止まる
+    git -C "$src" pull --ff-only || die "クローンを新しくできませんでした。sandux は前の版のままです"
+    /bin/bash "$src/install.sh" || die "新しくできませんでした。sandux は前の版のままです"
+  else
+    tmp="$(mktemp -d)"
+    curl -fsSL --proto '=https' -o "$tmp/install.sh" \
+      https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh ||
+      { rm -rf "$tmp"; die "取ってこられませんでした。sandux は前の版のままです"; }
+    /bin/bash "$tmp/install.sh" || { rm -rf "$tmp"; die "新しくできませんでした。sandux は前の版のままです"; }
+    rm -rf "$tmp"
+  fi
+  exec "$LINK" pull
+}
+
+old_images() {  # 更新したときに名前が外れて残った、sandux の古いイメージ（目印で見分ける）
+  case "$BACKEND" in
+    docker|podman) "$CLI" image ls --quiet --filter dangling=true --filter "$OUR_LABEL" 2>/dev/null | sort -u ;;
+  esac
+}
+
+cmd_uninstall() {
+  local yes="" dry="" boxes="" images="" old=0 box ref other runs=0 installed="" a left=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dry-run) dry=1 ;;
+      --yes|-y)  yes=1 ;;
+      *) die "usage: sandux uninstall [--dry-run] [--yes]" ;;
+    esac
+    shift
+  done
+  if [ "$BACKEND" != none ]; then
+    # 止まっているときに進めると、箱（API キーを持っていることがある）が残っていても気づけない
+    backend_up || die "$CLI が動いていないので、箱が残っていないか確かめられません。動かしてから、やり直してください$(
+      [ "$BACKEND" != apple ] || echo "（container system start）")"
+    boxes="$(ctr_list)"; images="$(our_images)"; old="$(old_images | grep -c . || true)"
+  fi
+  # 別のバックエンドで作った箱は、ここからは見えない
+  for box in "$STATE_DIR/$PREFIX"*; do
+    [ -f "$box/backend" ] || continue
+    other="$(cat "$box/backend")"
+    [ "$other" = "$BACKEND" ] || [ "$BACKEND" = none ] ||
+      die "$other で作った箱もあります。先に SANDUX_BACKEND=$other sandux uninstall を実行してください"
+  done
+  [ ! -d "$RUNS_DIR" ] || runs="$(find "$RUNS_DIR" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+  [ ! -f "$APP_DIR/VERSION" ] || installed=1
+
+  if [ -n "$dry" ]; then echo "sandux uninstall で消えるもの:"; else echo "次のものを消します。元には戻せません。"; fi
+  if [ "$BACKEND" = none ]; then echo "  （箱を動かすものが見つからないので、箱とイメージは確かめていません）"; fi
+  for box in $boxes; do echo "  箱        ${box}（中のファイルも消えます）"; done
+  for ref in $images; do echo "  イメージ  $ref"; done
+  [ "$old" = 0 ] || echo "  イメージ  更新で残った古いもの $old 個"
+  [ ! -d "$STATE_DIR" ] || echo "  記録      ${STATE_DIR}（パスワード、run で受け取った差分 $runs 件）"
+  [ -z "$installed" ] || echo "  本体      $APP_DIR と $LINK"
+  if [ -n "$dry" ]; then echo "（--dry-run なので、何も消していません）"; return 0; fi
+  if [ -z "$yes" ]; then
+    printf '消しますか？ [y/N] '
+    read -r a || a=""
+    case "$a" in y|Y|yes) ;; *) echo "何も消しませんでした"; return 0 ;; esac
+  fi
+
+  for box in $boxes; do remove_box "$box" || left=1; done
+  [ -z "$left" ] || die "消せない箱があるので、ここで止めました。残りは消していません"
+  for ref in $images; do
+    case "$BACKEND" in
+      apple) "$CLI" image delete "$ref" ;;
+      *)     "$CLI" image rm "$ref" ;;
+    esac >/dev/null || { info "could not remove the image $ref"; left=1; }
+  done
+  [ "$old" = 0 ] || "$CLI" image prune -f --filter "$OUR_LABEL" >/dev/null 2>&1 || true   # ほかのもののイメージには触らない
+  rm -rf "${STATE_DIR:?}"
+  if [ -n "$installed" ]; then
+    [ "$(readlink "$LINK" 2>/dev/null || true)" != "$APP_DIR/bin/sandux" ] || rm -f "$LINK"
+    rm -rf "${APP_DIR:?}"
+  fi
+
+  if [ -n "$left" ]; then echo "消せないイメージが残っています（上の表示を見てください）"; else echo "消しました"; fi
+  case "$SANDUX_ROOT" in "$APP_DIR") ;; *) echo "・このフォルダは残しています: $SANDUX_ROOT" ;; esac
+  case "$BACKEND" in
+    apple)
+      echo "・Apple container は残しています。要らなければ: /usr/local/bin/uninstall-container.sh -d"
+      echo "  （ほかで作った箱やイメージも、全部消えます）"
+      echo "・ghcr.io にログインしていれば: container registry logout ghcr.io" ;;
+    docker|podman) echo "・ghcr.io にログインしていれば: $CLI logout ghcr.io" ;;
+  esac
+  exit "${left:-0}"   # 自分のファイルを消したあとなので、ここで終わる
+}
+
 # ---------------------------------------------------------------- main
 cmd="${1:-start}"
 case "$cmd" in
+  -h|--help|--version) ;;
   -*) cmd=start ;;
   *) shift || true ;;
 esac
@@ -1031,6 +1172,9 @@ case "$cmd" in
   runs)     cmd_runs ;;
   diff)     cmd_diff "$@" ;;
   apply)    cmd_apply "$@" ;;
+  version|--version) cmd_version ;;
+  update)   cmd_update "$@" ;;
+  uninstall) cmd_uninstall "$@" ;;
   help|-h|--help) usage ;;
   *) usage >&2; exit 2 ;;
 esac
