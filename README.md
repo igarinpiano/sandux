@@ -30,7 +30,7 @@ Windows では、WSL2 の Ubuntu の中で Linux と同じように動く想定�
 
 ## はじめる
 
-**1. 箱を動かすものを入れます。** Mac では、[Apple container の配布ページ](https://github.com/apple/container/releases/latest)から`installer-signed.pkg` で終わるファイルを入れ、`container system start` を実行します。Linux では Docker か Podman を入れます。
+**1. 箱を動かすものを入れます。** Mac では、[Apple container の配布ページ](https://github.com/apple/container/releases/latest)から`installer-signed.pkg` で終わるファイルを入れ、`container system start` を実行します。箱を動かすカーネル（約 700MB）を入れるか `[Y/n]` で聞かれたら、そのまま `Enter` を押してください。Linux では Docker か Podman を入れます。
 
 **2. Sandux を入れます。** 管理者の権限は要りません。シェルの設定も書き換えません。
 
