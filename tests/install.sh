@@ -70,7 +70,8 @@ printf '#!/bin/sh\necho "$*" >> "%s"\n' "$w/docker.log" > "$w/fake/docker"; chmo
 up() { : > "$w/docker.log"; PATH="$w/fake:$PATH" SANDUX_BACKEND=docker "$B" "$BIN" update; }
 g() { git -c safe.directory='*' -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false "$@"; }
 # クローンから入れたとき: 元のリポジトリが進んだら、クローンごと新しくなる
-g clone -q "$here" "$w/origin" 2>/dev/null; g clone -q "$w/origin" "$w/clone" 2>/dev/null
+# （CI では、どのブランチでもない状態で取り出しているので、main を作る）
+g clone -q "$here" "$w/origin" 2>/dev/null; g -C "$w/origin" checkout -q -B main; g clone -q "$w/origin" "$w/clone" 2>/dev/null
 "$B" "$w/clone/install.sh" >/dev/null 2>&1 || ng "クローンから入らない"
 echo new > "$w/origin/image/new-file"; g -C "$w/origin" add -A; g -C "$w/origin" commit -qm new
 want="sandux $(g -C "$w/origin" rev-parse --short=7 HEAD)"
@@ -85,6 +86,11 @@ echo mine > "$w/clone/README.md"
 out="$(up 2>&1)" && ng "クローンを新しくできないのに、成功と言う"
 check "クローンの手元の変更は壊さず、前の版を残す" test "$(cat "$w/clone/README.md") $("$BIN" version)" = "mine $want"
 check "本体を新しくできないときは、イメージにも触らない" test ! -s "$w/docker.log"
+g -C "$w/clone" checkout -q README.md; g -C "$w/clone" checkout -q -b work
+out="$(up 2>&1)" && ng "別のブランチを開いているのに進む"
+check "クローンが main を開いていなければ、直し方を伝えて止まる" has "$out $("$BIN" version)" "いまは work）"
+check "その直し方で、新しくできる" sh -c "$(printf '%s\n' "$out" | sed -n 's/.*やり直してください: //p') >/dev/null 2>&1"
+up >/dev/null 2>&1; check "main に戻したら、新しくなる" test "$("$BIN" version)" = "sandux $(g -C "$w/origin" rev-parse --short=7 HEAD)"
 mv "$w/clone" "$w/clone-moved"
 out="$(up 2>&1)" && ng "クローンがないのに、成功と言う"
 check "クローンがなくなっていたら、そう伝える" has "$out" "クローンが見つかりません: $w/clone"
