@@ -11,6 +11,7 @@ B="${SANDUX_TEST_BASH:-bash}"       # 古い bash で試すとき用
 w="$(mktemp -d)"
 trap 'rm -rf "$w"' EXIT
 unset XDG_DATA_HOME XDG_STATE_HOME SUDO_USER SANDUX_REF
+real_home="$HOME"
 export HOME="$w/home" SANDUX_NO_OPEN=1; mkdir "$HOME"
 APP="$HOME/.local/share/sandux"; BIN="$HOME/.local/bin/sandux"
 fails=0
@@ -122,6 +123,9 @@ check "sudo では入れない" test ! -e "$APP"
 if [ "${1:-}" = --uninstall ]; then
   echo "### 全部消す"
   CLI="${SANDUX_BACKEND:=docker}"; export SANDUX_BACKEND
+  # docker / podman だけは、本物のホームで動かす（root なしの podman は、箱とイメージをホームの中に置く）
+  mkdir "$w/cli"; printf '#!/bin/sh\nHOME="%s" exec "%s" "$@"\n' "$real_home" "$(command -v "$CLI")" > "$w/cli/$CLI"
+  chmod +x "$w/cli/$CLI"; PATH="$w/cli:$PATH"
   img="${SANDUX_TEST_IMAGE:-sandux:latest}"; export SANDUX_IMAGE=sandux-uninstall-test:latest
   cleanup() { "$CLI" rm -f other-app >/dev/null 2>&1; "$CLI" image rm other-image:1 other-old:1 >/dev/null 2>&1; rm -rf "$w"; }
   trap cleanup EXIT
@@ -141,7 +145,7 @@ if [ "${1:-}" = --uninstall ]; then
   boxes() { "$CLI" ps -a --format '{{.Names}}' | grep -c '^sandux-' || true; }
   images() { "$CLI" image ls --format '{{.Repository}}:{{.Tag}}' | grep -cE 'sandux-uninstall-test:latest|ghcr.io/igarinpiano/sandux:' || true; }
 
-  state() { "$CLI" ps -a --format '{{.Names}} {{.Status}}' | cut -d' ' -f1,2 | sort; "$CLI" image ls -a --quiet | sort; find "$HOME" ! -path "$HOME/.docker*" | sort; }
+  state() { "$CLI" ps -a --format '{{.Names}} {{.Status}}' | cut -d' ' -f1,2 | sort; "$CLI" image ls -a --quiet | sort; find "$HOME" | sort; }
   before="$(state)"
   dry="$("$BIN" uninstall --dry-run --yes 2>&1)"
   check "--dry-run は、--yes を付けても何も消さない" test "$before" = "$(state)"
@@ -163,8 +167,7 @@ if [ "${1:-}" = --uninstall ]; then
   check "本体、呼び出し口、記録が消える" test ! -e "$APP" -a ! -e "$BIN" -a ! -L "$BIN" -a ! -e "$HOME/.local/state/sandux"
   check "関係のない箱には触らない" test "$("$CLI" inspect -f '{{.State.Running}}' other-app 2>/dev/null)" = true
   check "関係のないイメージには触らない" test "$("$CLI" image ls -q other-image:1 | grep -c .) $(dangling who=other)" = "1 $others"
-  # .docker は、docker のコマンド自身が作る
-  rest="$(find "$HOME" -type f ! -path "$HOME/.docker/*" | head -3)"
+  rest="$(find "$HOME" -type f | head -3)"
   [ -z "$rest" ] && ok "ホームにファイルが1つも残らない" || ng "残ったファイル: $rest"
   "$CLI" image prune -f --filter label=who=other >/dev/null 2>&1
 fi
