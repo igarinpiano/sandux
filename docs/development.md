@@ -71,6 +71,8 @@ image/etc/                 許可リストと、Chromium・窓の配置（openbo
 .github/                   PR の確認（ci.yml）、イメージの自動ビルド（publish.yml）、依存の更新（dependabot.yml）
 tests/smoke.sh             イメージの動作確認（CI）
 tests/desktop.py           画面の操作の確認（smoke.sh から動かす）
+tests/basic.sh             どの環境でも動く、基本の動作確認（新しい環境を手で確かめるときにも）
+tests/wsl.sh               GitHub の Windows 機の WSL で、ほかの試験を動かす
 tests/install.sh           入れる・新しくする・消すの確認（使い捨てのホームで試す）
 tests/diff.sh              diff / apply の確認（箱なしで動く）
 tests/cp.sh                cp の確認（細工したものを箱が返す場面も。箱なしで動く）
