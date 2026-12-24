@@ -84,7 +84,7 @@ backend() {
 }
 case "${1:-}" in
   help|-h|--help|version|--version) BACKEND=none ;;            # 箱を動かすものがなくても使える
-  uninstall) BACKEND="$(backend 2>/dev/null)" || BACKEND=none ;;
+  update|uninstall) BACKEND="$(backend 2>/dev/null)" || BACKEND=none ;;
   *) BACKEND="$(backend)" ;;
 esac
 case "$BACKEND" in
