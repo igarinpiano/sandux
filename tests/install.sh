@@ -35,7 +35,7 @@ echo "### もう一度入れる（更新）"
 mkdir -p "$HOME/.local/state/sandux/runs/r1"; echo keep > "$HOME/.local/state/sandux/runs/r1/changes.patch"
 touch "$APP/old-file"
 out="$(PATH="$HOME/.local/bin:$PATH" "$B" "$here/install.sh" 2>&1)" || ng "更新できない: $out"
-check "更新したと伝える" has "$out" "新しくしました"
+check "同じ版なら、もう最新だと伝える" has "$out" "もう最新です"
 check "前の版のファイルが残らない" test ! -e "$APP/old-file"
 check "受け取った差分には触らない" test -f "$HOME/.local/state/sandux/runs/r1/changes.patch"
 check "PATH が通っていれば、通し方を出さない" test -z "$(printf '%s\n' "$out" | grep 'export PATH')"
@@ -48,7 +48,8 @@ cat > "$w/fake/curl" <<F
 #!/bin/bash
 echo "\$*" >> "$w/curl.log"
 [ ! -e "$w/fail" ] || exit 22
-while [ \$# -gt 0 ]; do [ "\$1" = -o ] && { cp "$w/src.tgz" "\$2"; exit; }; shift; done
+from="$w/src.tgz"; case "\$*" in *raw.githubusercontent.com*/install.sh) from="$here/install.sh" ;; esac
+while [ \$# -gt 0 ]; do [ "\$1" = -o ] && { cp "\$from" "\$2"; exit; }; shift; done
 F
 chmod +x "$w/fake/curl"
 rm -rf "$APP" "$BIN"
@@ -63,6 +64,43 @@ for n in 3 2; do   # スクリプトが途中までしか届かなかったと�
   head -c $(($(wc -c < "$here/install.sh") * (n - 1) / n)) "$here/install.sh" | (cd "$w" && PATH="$w/fake:$PATH" "$B") >/dev/null 2>&1
 done
 check "途中までしか届かなければ、何もしない" test ! -e "$APP" -a ! -e "$BIN"
+
+echo "### sandux update（箱を動かすものは偽物にして、呼ばれ方だけを見る）"
+printf '#!/bin/sh\necho "$*" >> "%s"\n' "$w/docker.log" > "$w/fake/docker"; chmod +x "$w/fake/docker"
+up() { : > "$w/docker.log"; PATH="$w/fake:$PATH" SANDUX_BACKEND=docker "$B" "$BIN" update; }
+g() { git -c safe.directory='*' -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false "$@"; }
+# クローンから入れたとき: 元のリポジトリが進んだら、クローンごと新しくなる
+g clone -q "$here" "$w/origin" 2>/dev/null; g clone -q "$w/origin" "$w/clone" 2>/dev/null
+"$B" "$w/clone/install.sh" >/dev/null 2>&1 || ng "クローンから入らない"
+echo new > "$w/origin/image/new-file"; g -C "$w/origin" add -A; g -C "$w/origin" commit -qm new
+want="sandux $(g -C "$w/origin" rev-parse --short=7 HEAD)"
+out="$(up 2>&1)" || ng "update に失敗: $out"
+check "クローンを新しくして、入れ直す" test "$("$BIN" version)" = "$want" -a -f "$APP/image/new-file"
+check "続けて、箱のイメージも新しくする" test "$(head -1 "$w/docker.log")" = "pull ghcr.io/igarinpiano/sandux:latest"
+out="$(up 2>&1)" || ng "最新のときに update に失敗: $out"
+check "もう最新なら、そう伝える" has "$out" "もう最新です"
+# クローンに、単純には進められない変更があるとき
+echo theirs > "$w/origin/README.md"; g -C "$w/origin" commit -qam theirs
+echo mine > "$w/clone/README.md"
+out="$(up 2>&1)" && ng "クローンを新しくできないのに、成功と言う"
+check "クローンの手元の変更は壊さず、前の版を残す" test "$(cat "$w/clone/README.md") $("$BIN" version)" = "mine $want"
+check "本体を新しくできないときは、イメージにも触らない" test ! -s "$w/docker.log"
+mv "$w/clone" "$w/clone-moved"
+out="$(up 2>&1)" && ng "クローンがないのに、成功と言う"
+check "クローンがなくなっていたら、そう伝える" has "$out" "クローンが見つかりません: $w/clone"
+# curl で入れたとき
+rm -rf "$APP" "$BIN"; (cd "$w" && PATH="$w/fake:$PATH" "$B" < "$here/install.sh") >/dev/null 2>&1
+echo 0000000 > "$APP/VERSION"
+out="$(up 2>&1)" || ng "curl で入れたものの update に失敗: $out"
+check "GitHub から取ってきて新しくする" test "$("$BIN" version)" = "sandux $commit"
+check "続けて、箱のイメージも新しくする（curl で入れたとき）" has "$(cat "$w/docker.log")" "pull ghcr.io/igarinpiano/sandux:latest"
+echo 0000000 > "$APP/VERSION"; touch "$w/fail"
+out="$(up 2>&1)" && ng "取ってこられないのに、成功と言う"
+check "取ってこられなければ、前の版を残す" test "$("$BIN" version)" = "sandux 0000000" -a ! -s "$w/docker.log"
+rm "$w/fail"
+out="$(PATH="$w/fake:$PATH" SANDUX_BACKEND=docker "$B" "$here/bin/sandux" update 2>&1)" && ng "入れていないのに update が進む"
+check "入れずに使っているときは、新しくし方を伝える" has "$out" "git pull"
+rm -rf "$APP" "$BIN"
 
 echo "### 断るべきとき"
 echo mine > "$BIN"

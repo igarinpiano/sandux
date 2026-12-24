@@ -1,5 +1,5 @@
 #!/bin/bash
-# sandux を入れる。もう一度実行すると新しくする。消すときは sandux uninstall
+# sandux を入れる。新しくするときは sandux update（か、もう一度実行）。消すときは sandux uninstall
 #
 #   クローンから:            ./install.sh
 #   リポジトリの公開後は:    curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
@@ -22,13 +22,14 @@ work=""
 die() { echo "sandux: $*" >&2; exit 1; }
 cleanup() { [ -z "$work" ] || rm -rf "$work"; }
 
-# 本体に要るものだけを $work/app に置き、版（コミット）を VERSION に書く
+# 本体に要るものだけを $work/app に置き、版（コミット）を VERSION に、どこから入れたかを SOURCE に書く
+# （sandux update が、同じところから新しくする）
 fetch() {
-  local here="" src version="" f
+  local here="" src version="" origin=web f
   # curl | bash のときは、ファイルとして実行されていないので空になる
   [ -z "${BASH_SOURCE[0]:-}" ] || here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   if [ -n "$here" ] && [ -f "$here/bin/sandux" ] && [ -f "$here/Containerfile" ]; then
-    src="$here"
+    src="$here"; origin="$here"
     # safe.directory: 別のユーザーが持っているクローン（共有フォルダなど）でも、版を読めるように
     if version="$(git -c safe.directory='*' -C "$src" rev-parse --short=7 HEAD 2>/dev/null)"; then
       [ -z "$(git -c safe.directory='*' -C "$src" status --porcelain 2>/dev/null)" ] || version="$version-modified"
@@ -52,6 +53,7 @@ fetch() {
   done
   [ ! -f "$src/LICENSE" ] || cp "$src/LICENSE" "$work/app/"
   echo "${version:-unknown}" > "$work/app/VERSION"
+  echo "$origin" > "$work/app/SOURCE"
   chmod -R u+rwX,go-w "$work/app"
 }
 
@@ -76,6 +78,7 @@ next_steps() {
   fi
   echo "・箱のイメージを用意する:  sandux pull   （手元で作るなら sandux build）"
   echo "・箱を開く:                sandux"
+  echo "・新しくする:              sandux update"
   echo "・全部消す:                sandux uninstall"
 }
 
@@ -108,7 +111,10 @@ main() {
 
   if [ -z "$old" ]; then echo "$new を入れました（$BIN/sandux）"
   else
-    echo "$new に新しくしました（前は ${old}）。箱のイメージも sandux pull で新しくしてください"
+    if [ "$new" = "sandux $old" ]; then echo "$new は、もう最新です"
+    else echo "$new に新しくしました（前は ${old}）"; fi
+    # sandux update は、このあと自分でイメージも新しくする
+    [ -z "${SANDUX_UPDATING:-}" ] || return 0
   fi
   next_steps
 }

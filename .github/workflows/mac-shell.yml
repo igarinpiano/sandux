@@ -29,14 +29,3 @@ jobs:
       - name: diff / apply test
         if: always()
         run: /bin/bash tests/diff.sh
-      # 一時的: 直す前の版で、新しい実行ファイルを含む差分が落ちることを確かめる
-      - name: before the fix (temporary)
-        if: always()
-        env:
-          TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
-          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" main
-          git show FETCH_HEAD:bin/sandux > bin/sandux
-          /bin/bash tests/diff.sh | grep -A4 '^NG' || true

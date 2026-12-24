@@ -26,7 +26,8 @@ Sandux の名前は、Sandbox と Linux を合わせたものから来ていま�
 
 ```sh
 git clone https://github.com/igarinpiano/sandux && cd sandux
-./install.sh                     # 入れる。もう一度実行すると新しくする
+./install.sh                     # 入れる
+sandux update                    # sandux と箱のイメージを新しくする
 sandux uninstall --dry-run       # 消えるものを見るだけ（何も消さない）
 sandux uninstall                 # 全部消す（消すものを見せて、確認してから）
 ```
@@ -36,6 +37,10 @@ sandux uninstall                 # 全部消す（消すものを見せて、確
 
 管理者の権限は使いません。シェルの設定も書き換えません（`~/.local/bin` に PATH が通っていなければ、通し方を表示します）。
 入れずに、クローンの中の `bin/sandux` をそのまま使うこともできます。
+
+`sandux update` は、入れたときと同じところから新しくします。クローンから入れたなら、そのクローンを `git pull` して入れ直し、
+公開後に `curl` で入れたなら GitHub から取ってきます。どちらも、続けて `sandux pull` でイメージも新しくします。
+名前付きの箱は前のイメージのままなので、必要なものを取り出してから `sandux reset 名前` で作り直してください。
 
 | 置くもの | 場所 | `sandux uninstall` で |
 |---|---|---|

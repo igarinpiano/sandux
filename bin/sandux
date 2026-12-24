@@ -61,6 +61,7 @@ sandux — AIエージェント用の隔離された Linux の箱
                                    通信の遮断を実測する（Mac 側に待ち受けを立てて試す）
 
   sandux version                   版を出す
+  sandux update                    sandux と箱のイメージを新しくする（install.sh で入れたとき）
   sandux uninstall                 箱、イメージ、受け取った差分、sandux 自身を全部消す（消すものを見せて確認する）
       --dry-run                    消すものを見せるだけで、何も消さない
       --yes                        確認せずに消す
@@ -1046,6 +1047,32 @@ our_images() {  # sandux が作った・取ってきたイメージ
   done || true
 }
 
+# 入れたときと同じところから、本体を新しくし、新しくなった本体でイメージも新しくする
+cmd_update() {
+  [ $# -eq 0 ] || die "usage: sandux update"
+  [ "$SANDUX_ROOT" = "$APP_DIR" ] ||
+    die "クローンの中のものを直接使っています。git pull で新しくしてから、sandux pull を実行してください"
+  local src tmp
+  src="$(cat "$APP_DIR/SOURCE" 2>/dev/null || echo web)"
+  export SANDUX_UPDATING=1
+  if [ "$src" != web ]; then
+    [ -f "$src/install.sh" ] ||
+      die "入れたときのクローンが見つかりません: ${src}（別のクローンの ./install.sh を実行すれば、そこから新しくします）"
+    info "updating the clone $src"
+    # --ff-only: 手元の変更があって単純に進められないときは、何も変えずに止まる
+    git -C "$src" pull --ff-only || die "クローンを新しくできませんでした。sandux は前の版のままです"
+    /bin/bash "$src/install.sh" || die "新しくできませんでした。sandux は前の版のままです"
+  else
+    tmp="$(mktemp -d)"
+    curl -fsSL --proto '=https' -o "$tmp/install.sh" \
+      https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh ||
+      { rm -rf "$tmp"; die "取ってこられませんでした。sandux は前の版のままです"; }
+    /bin/bash "$tmp/install.sh" || { rm -rf "$tmp"; die "新しくできませんでした。sandux は前の版のままです"; }
+    rm -rf "$tmp"
+  fi
+  exec "$LINK" pull
+}
+
 old_images() {  # 更新したときに名前が外れて残った、sandux の古いイメージ（目印で見分ける）
   case "$BACKEND" in
     docker|podman) "$CLI" image ls --quiet --filter dangling=true --filter "$OUR_LABEL" 2>/dev/null | sort -u ;;
@@ -1142,6 +1169,7 @@ case "$cmd" in
   diff)     cmd_diff "$@" ;;
   apply)    cmd_apply "$@" ;;
   version|--version) cmd_version ;;
+  update)   cmd_update "$@" ;;
   uninstall) cmd_uninstall "$@" ;;
   help|-h|--help) usage ;;
   *) usage >&2; exit 2 ;;
