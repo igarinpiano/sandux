@@ -1,0 +1,114 @@
+# Sandux
+
+[日本語](README.md) | English
+
+**An isolated Linux desktop to hand to your AI coding agent.**
+
+Inside the box, Claude Code runs commands and drives a real browser. You open the box's screen in your own browser to watch, stop it, or step in. The box cannot see the files on your computer, and traffic to devices on your home network is blocked.
+
+![The box's screen, with a terminal on the left and Chromium on the right](docs/images/screen.png)
+
+> **Good to know first:** the commands print their messages in Japanese, and the detailed docs are in Japanese too. This page covers what you need to get started. Issues in English are welcome.
+
+## What it does
+
+- **Let the agent work without approving every step.** It works in a box you can throw away.
+- **Take back only the diff.** The box gets a copy of your repository, and you get the changes as a patch. Before you apply it, Sandux points out changes that deserve a closer look.
+- **Watch it work.** The box's terminal and Chromium show up in a browser tab.
+- **Limit where it can connect.** By default the box only reaches a short list of hosts, such as GitHub, npm, PyPI and official documentation sites.
+
+The name is Sandbox + Linux.
+
+## Requirements
+
+| Environment | What you need |
+| --- | --- |
+| Mac | Apple silicon, macOS 26 or later, and [Apple container](https://github.com/apple/container) |
+| Linux | x86_64 or arm64, with Docker or Podman (rootless Podman works) |
+| Disk space | About 620 MB to download and about 2.3 GB for the image, plus a few GB to work with |
+| To use Claude Code | A Claude account or an Anthropic API key |
+
+On Windows it should work inside Ubuntu on WSL2, but this has not been tested.
+
+## Getting started
+
+**1. Install something to run the box.** On a Mac, download the file ending in `installer-signed.pkg` from the [Apple container releases](https://github.com/apple/container/releases/latest), install it, and run `container system start`. On Linux, install Docker or Podman.
+
+**2. Install Sandux.** It needs no admin rights and does not touch your shell settings.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
+```
+
+To read it before running it, open [`install.sh`](install.sh), or clone the repository and run `./install.sh`.
+
+If `~/.local/bin` is not on your `PATH`, the installer prints a line to run. Run it, then open a new terminal.
+
+**3. Open a box.**
+
+```sh
+sandux pull      # fetch the box image (first time only)
+sandux           # start a box and open its screen in your browser
+```
+
+Enter the password shown in your terminal, and the box's screen appears. Type `claude` in the terminal on the left to start Claude Code.
+
+> **Signing in:** if you set `CLAUDE_CODE_OAUTH_TOKEN` (create one with `claude setup-token`) or `ANTHROPIC_API_KEY` before starting `sandux`, you can skip signing in. The AI inside the box can read this value, so use a dedicated, short-lived one and revoke it when you are done.
+
+## Hand over a task, get back a diff
+
+```sh
+cd ~/src/myproject                                      # inside a git repository
+sandux run "Fix the typos in the README and add tests"
+sandux diff                                             # what changed, and what to look out for
+sandux apply                                            # check, then apply (it does not commit)
+```
+
+Set the token or API key described above first.
+
+The box only gets **a copy of what you have committed**. Untracked files such as `.env`, and your Git history, are not included. The run stops when it reaches its time limit (60 minutes by default) or cost limit ($5 by default), and the box is deleted when it ends.
+
+`sandux diff` points out changes that could run something once you apply them: CI configuration, `package.json` or `Makefile`, symbolic links, settings read by AI agents, and more.
+
+## Everyday commands
+
+| Command | What it does |
+| --- | --- |
+| `sandux` | Open a disposable box |
+| `sandux start --name lab` | Open a named box that you can come back to |
+| `sandux --mode research` | Open a box that can visit any public website |
+| `sandux view` / `sandux shell` | Reopen the screen / use only the terminal |
+| `sandux stop` / `sandux list` | Stop a box / list boxes |
+| `sandux update` | Update Sandux and the box image |
+| `sandux uninstall --dry-run` | Show what uninstalling would delete, without deleting anything |
+| `sandux uninstall` | Delete all boxes, images, records and Sandux itself |
+
+To copy inside the box's screen, select text and press `Cmd+C`; paste with `Cmd+V` (elsewhere, `Ctrl+Shift+C` / `V`). In the terminal the highlight disappears when you release the mouse, but the text is still selected.
+
+`sandux help` lists every option, and there is more in the [usage guide](docs/usage.md) (both in Japanese).
+
+## What it protects, and what it does not
+
+| Protected | Not protected |
+| --- | --- |
+| Files, SSH keys and Git credentials on your computer | **Code and keys you put in the box** |
+| Services on your computer, and devices on your home or office network | Data sent out to the hosts you allow |
+| Cloud metadata services | Changes hidden in ordinary-looking code that you apply |
+
+If a malicious page or document misleads the AI, whatever is in the box could be sent out. **Do not put anything in the box that you cannot afford to have stolen.** The code Claude Code reads is also sent to Anthropic so that it can do its work.
+
+How the isolation works, and where it stops, is described in [the security notes](docs/security.md) (in Japanese). Run `sandux test-net` to check on your own machine that the blocking works.
+
+## Status
+
+This is early-stage software developed by one person. Commands and stored data may change. It is written in Bash today and is planned to move to Rust, keeping the same installer and commands.
+
+Please report bugs and ideas in [Issues](https://github.com/igarinpiano/sandux/issues). **Do not report vulnerabilities in public issues**; use the private form described in [SECURITY.md](SECURITY.md). To work on Sandux itself, see the [development notes](docs/development.md) (in Japanese).
+
+## License
+
+[Apache License 2.0](LICENSE). Copyright 2026 Igarin
+
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for other software included. Claude Code is not part of what Sandux distributes: `sandux pull` installs it from npm on your machine, and Anthropic's terms apply to its use.
+
+Sandux is a personal project and is not affiliated with Anthropic, Apple or Docker.

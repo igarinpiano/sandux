@@ -69,10 +69,9 @@ jobs:
         env:
           SANDUX_BACKEND: docker
           PW_CHANNEL: chrome
-          NODE_PATH: ${{ runner.temp }}/pw/node_modules
         run: |
           set -o pipefail
-          npm install --silent --no-fund --no-audit --prefix "$RUNNER_TEMP/pw" playwright-core@1.66.1
+          npm ci --silent --ignore-scripts --no-fund --no-audit --prefix tests
           tests/clipboard.sh 2>&1 | tee clipboard.log
       # 家庭内LANの機器は IPv6 ではグローバルアドレスを持つ。Docker の IPv6 を有効にして、それにも届かないか試す
       - name: LAN test (IPv6)

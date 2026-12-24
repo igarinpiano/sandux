@@ -1,0 +1,25 @@
+# 版を固定しているものを、毎週月曜の朝に調べて、新しいものがあれば PR で知らせる。PR には CI が走る。
+#
+# ここに出てこないもの（Chromium などの Debian のパッケージ、Node.js、Claude Code、Playwright CLI、mise）は、
+# 固定せずに、毎週の自動ビルド（publish.yml）がそのたびに新しくしている。
+version: 2
+
+updates:
+  # 土台の Debian（Containerfile の FROM のダイジェスト）
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly, day: monday, time: "08:17", timezone: Asia/Tokyo }
+    # 出たばかりの版は使わない。乗っ取られた版や壊れた版は、数日で見つかって消されることが多い
+    cooldown: { default-days: 3 }
+
+  # 試験で使う Playwright（tests/package.json）
+  - package-ecosystem: npm
+    directory: /tests
+    schedule: { interval: weekly, day: monday, time: "08:17", timezone: Asia/Tokyo }
+    cooldown: { default-days: 3 }
+
+  # GitHub Actions。いまは外部の action を1つも使っていないので出番はないが、足したときに見落とさないように
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday, time: "08:17", timezone: Asia/Tokyo }
+    cooldown: { default-days: 3 }

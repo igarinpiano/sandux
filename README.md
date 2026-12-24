@@ -1,12 +1,12 @@
 # Sandux
 
+日本語 | [English](README.en.md)
+
 **AI エージェントに「専用のパソコンを1台」渡すための、隔離された Linux の箱です。**
 
 箱の中で Claude Code がコマンドを実行し、ブラウザを操作します。あなたは画面を開いて、見守り、止め、割り込めます。手元のパソコンのファイルは箱から見えず、家のネットワークの機器への通信も塞いでいます。
 
 ![左に端末、右に Chromium が開いた、箱の画面](docs/images/screen.png)
-
-*Sandux gives an AI coding agent its own isolated Linux desktop — a terminal, a real browser, and a firewall — on Apple's `container`, Docker or Podman. The commands and documentation are currently in Japanese only.*
 
 ## できること
 
