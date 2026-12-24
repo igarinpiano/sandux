@@ -41,6 +41,7 @@ RUN apt-get update \
       chromium fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji \
       tigervnc-standalone-server tigervnc-tools novnc python3-websockify \
       openbox tint2 wmctrl xterm x11-xserver-utils \
+      xdotool xclip python3-pil \
  && rm -rf /var/lib/apt/lists/* \
  && ! command -v sudo
 

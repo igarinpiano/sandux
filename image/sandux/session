@@ -26,8 +26,9 @@ openbox --startup "touch $ready" >/tmp/openbox.log 2>&1 &
 for _ in $(seq 100); do [ -e "$ready" ] && break; sleep 0.05; done
 
 # When a token or key was passed in, skip the question about how to log in when Claude Code first starts
-if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ] && [ ! -e "$HOME/.claude.json" ]; then
-  echo '{"hasCompletedOnboarding": true}' > "$HOME/.claude.json"
+if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ] && grep -qs mcpServers "$HOME/.claude.json" &&
+   ! grep -q hasCompletedOnboarding "$HOME/.claude.json"; then
+  new=$(jq '.hasCompletedOnboarding = true' "$HOME/.claude.json") && printf '%s\n' "$new" > "$HOME/.claude.json"
 fi
 
 # tmux for the work (Claude Code runs in it)

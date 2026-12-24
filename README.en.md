@@ -15,6 +15,7 @@ Inside the box, Claude Code runs commands and drives a real browser. You open th
 - **Let the agent work without approving every step.** It works in a box you can throw away.
 - **Take back only the diff.** The box gets a copy of your repository, and you get the changes as a patch. Before you apply it, Sandux points out changes that deserve a closer look.
 - **Watch it work.** The box's terminal and Chromium show up in a browser tab.
+- **Let it use the desktop.** Claude Code can see the screen and use the mouse and keyboard, and you can step in at any time.
 - **Limit where it can connect.** By default the box only reaches a short list of hosts, such as GitHub, npm, PyPI and official documentation sites.
 
 The name is Sandbox + Linux.

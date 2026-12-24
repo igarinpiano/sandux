@@ -1,0 +1,5 @@
+{
+  "permissions": {
+    "allow": ["mcp__desktop__screenshot", "mcp__desktop__zoom"]
+  }
+}
