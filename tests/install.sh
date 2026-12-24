@@ -3,7 +3,7 @@
 #   tests/install.sh               入れる・更新する・断る（箱を動かすものは要らない）
 #   tests/install.sh --uninstall   続けて、箱やイメージの削除も試す。
 #                                  【注意】この機械にある sandux の箱を全部と、sandux-base・ghcr.io/igarinpiano/sandux の
-#                                  イメージを本当に消す（CI 用）。$SANDUX_TEST_IMAGE（既定 sandux:latest）は消さない
+#                                  イメージを本当に消す（CI 用）。SANDUX_TEST_IMAGE（既定 sandux:latest）は消さない
 # 結果は「OK/NG ...」の行で出す。NG があれば終了コード 1
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -97,12 +97,21 @@ if [ "${1:-}" = --uninstall ]; then
   boxes() { "$CLI" ps -a --format '{{.Names}}' | grep -c '^sandux-' || true; }
   images() { "$CLI" image ls --format '{{.Repository}}:{{.Tag}}' | grep -cE 'sandux-uninstall-test:latest|ghcr.io/igarinpiano/sandux:' || true; }
 
+  state() { "$CLI" ps -a --format '{{.Names}} {{.Status}}' | cut -d' ' -f1,2 | sort; "$CLI" image ls -a --quiet | sort; find "$HOME" ! -path "$HOME/.docker*" | sort; }
+  before="$(state)"
+  dry="$("$BIN" uninstall --dry-run --yes 2>&1)"
+  check "--dry-run は、--yes を付けても何も消さない" test "$before" = "$(state)"
+  for x in sandux-utest sandux-tmp- "$SANDUX_IMAGE" ghcr.io/igarinpiano/sandux:test "古いもの" "$HOME/.local/state/sandux" "$APP" "$BIN"; do
+    has "$dry" "$x" || ng "--dry-run の一覧に $x がない"
+  done
   out="$(echo n | "$BIN" uninstall 2>&1)"
-  check "消す前に、消すものを見せる" has "$out" sandux-utest
+  check "本番でも、消す前に --dry-run と同じ一覧を見せる" test "$(printf '%s\n' "$dry" | grep '^  ')" = "$(printf '%s\n' "$out" | grep '^  ')"
   check "「n」なら何も消さない" test "$(boxes) $(images)" = "2 2" -a -x "$BIN"
   out="$(DOCKER_HOST=unix:///nonexistent CONTAINER_HOST=unix:///nonexistent "$BIN" uninstall --yes 2>&1)" &&
     [ "$CLI" = docker ] && ng "箱が残っているか分からないのに進む"
   [ "$CLI" != docker ] || check "箱が残っているか分からないときは、何も消さない" test -x "$BIN" -a -d "$HOME/.local/state/sandux"
+  "$BIN" uninstall --dryrun >/dev/null 2>&1 && ng "知らないオプションを付けても進む"
+  check "オプションを打ち間違えたら、何も消さない" test "$before" = "$(state)"
   out="$("$BIN" uninstall --yes 2>&1)" || ng "削除に失敗: $out"
   check "箱が全部消える（止めていた箱も）" test "$(boxes)" = 0
   check "イメージが消える" test "$(images)" = 0

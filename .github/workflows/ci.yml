@@ -23,6 +23,12 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
       - run: shellcheck -S warning -s bash install.sh bin/sandux image/sandux/{agent-run,entrypoint,export,firewall,nettest,open-url,prepare,proxy-errors,session} tests/*.sh
+      # macOS の bash は、変数のすぐ後ろに全角文字があると、そこまで変数名だと思い込む（"$x、" ではなく "${x}、" と書く）
+      - name: variables next to Japanese text
+        run: |
+          if LC_ALL=C grep -nP '\$[A-Za-z_][A-Za-z0-9_]*[\x80-\xff]' install.sh bin/sandux image/sandux/* tests/*.sh tests/mac/*.sh; then
+            echo '::error::上の行は、macOS の bash で落ちます。${名前} と書いてください'; exit 1
+          fi
       - name: diff / apply test
         run: tests/diff.sh
       - name: install test

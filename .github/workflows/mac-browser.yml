@@ -1,10 +1,10 @@
 name: mac-browser
-# 本物の Mac で、Safari と Chrome での画面のコピーと貼り付け、macOS 標準の bash と道具でのインストールを試す。
-# 非公開のリポジトリでは Mac の実行時間が割高（Linux の約10倍）なので、関係するところを変えた PR と、手で動かしたときだけ
+# Mac の本物の Safari と Chrome で、画面のコピーと貼り付けのキーを試す。
+# 非公開のリポジトリでは Mac の実行時間が割高（Linux の約10倍）なので、画面まわりを変えた PR と、手で動かしたときだけ
 on:
   workflow_dispatch:
   pull_request:
-    paths: ["image/novnc/**", "image/sandux/novnc", "tests/mac/**", "install.sh", "tests/install.sh", ".github/workflows/mac-browser.yml"]
+    paths: ["image/novnc/**", "image/sandux/novnc", "tests/mac/**", ".github/workflows/mac-browser.yml"]
 
 permissions:
   contents: read
@@ -24,6 +24,4 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
-      - name: install test
-        run: SANDUX_TEST_BASH=/bin/bash /bin/bash tests/install.sh
       - run: tests/mac/run.sh

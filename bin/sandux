@@ -61,7 +61,9 @@ sandux — AIエージェント用の隔離された Linux の箱
                                    通信の遮断を実測する（Mac 側に待ち受けを立てて試す）
 
   sandux version                   版を出す
-  sandux uninstall [--yes]         箱、イメージ、受け取った差分、sandux 自身を全部消す（消すものを見せて確認する）
+  sandux uninstall                 箱、イメージ、受け取った差分、sandux 自身を全部消す（消すものを見せて確認する）
+      --dry-run                    消すものを見せるだけで、何も消さない
+      --yes                        確認せずに消す
 
   BOX を省くと、動いている箱が1つならそれを使います。
   ANTHROPIC_API_KEY か CLAUDE_CODE_OAUTH_TOKEN（claude setup-token で作る）が設定されていれば、
@@ -945,12 +947,12 @@ show_changes() {  # show_changes DIR
       *) [ "$old" = "$new" ] || note="種類や権限の変更 $old → $new" ;;
     esac
     case "$new" in
-      120000) note="${note:+$note・}リンク"
+      120000) note="${note:+${note}・}リンク"
               w "シンボリックリンク（指す先を確かめる）" "$path -> $(cat "$dir/links/$n")" ;;
-      160000) note="${note:+$note・}サブモジュール"
+      160000) note="${note:+${note}・}サブモジュール"
               w "サブモジュール、または箱の中で作られた別の git リポジトリ（中身は差分に入っていない）" ;;
       100755) if [ "$st" != A ] && [ "$old" = 100755 ]; then w "実行ファイルの中身が変わった"
-              else note="${note:+$note・}実行可"; w "実行ファイル（実行権限）が増えた・変わった"; fi ;;
+              else note="${note:+${note}・}実行可"; w "実行ファイル（実行権限）が増えた・変わった"; fi ;;
     esac
     [ "$add" != - ] || [ "$new" = 000000 ] || w "バイナリファイル（中身を確かめられない）"
     if [ "$new" != 000000 ]; then
@@ -1030,6 +1032,8 @@ cmd_version() {
   echo "sandux ${v:-unknown}"
 }
 
+OUR_LABEL=label=org.opencontainers.image.source=https://github.com/igarinpiano/sandux   # Containerfile の LABEL
+
 our_images() {  # sandux が作った・取ってきたイメージ
   local ref
   case "$BACKEND" in
@@ -1042,14 +1046,27 @@ our_images() {  # sandux が作った・取ってきたイメージ
   done || true
 }
 
+old_images() {  # 更新したときに名前が外れて残った、sandux の古いイメージ（目印で見分ける）
+  case "$BACKEND" in
+    docker|podman) "$CLI" image ls --quiet --filter dangling=true --filter "$OUR_LABEL" 2>/dev/null | sort -u ;;
+  esac
+}
+
 cmd_uninstall() {
-  local yes="" boxes="" images="" box ref other runs=0 installed="" a left=""
-  case "${1:-}" in "") ;; --yes|-y) yes=1 ;; *) die "usage: sandux uninstall [--yes]" ;; esac
+  local yes="" dry="" boxes="" images="" old=0 box ref other runs=0 installed="" a left=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dry-run) dry=1 ;;
+      --yes|-y)  yes=1 ;;
+      *) die "usage: sandux uninstall [--dry-run] [--yes]" ;;
+    esac
+    shift
+  done
   if [ "$BACKEND" != none ]; then
     # 止まっているときに進めると、箱（API キーを持っていることがある）が残っていても気づけない
     backend_up || die "$CLI が動いていないので、箱が残っていないか確かめられません。動かしてから、やり直してください$(
       [ "$BACKEND" != apple ] || echo "（container system start）")"
-    boxes="$(ctr_list)"; images="$(our_images)"
+    boxes="$(ctr_list)"; images="$(our_images)"; old="$(old_images | grep -c . || true)"
   fi
   # 別のバックエンドで作った箱は、ここからは見えない
   for box in "$STATE_DIR/$PREFIX"*; do
@@ -1061,12 +1078,14 @@ cmd_uninstall() {
   [ ! -d "$RUNS_DIR" ] || runs="$(find "$RUNS_DIR" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
   [ ! -f "$APP_DIR/VERSION" ] || installed=1
 
-  echo "次のものを消します。元には戻せません。"
+  if [ -n "$dry" ]; then echo "sandux uninstall で消えるもの:"; else echo "次のものを消します。元には戻せません。"; fi
   if [ "$BACKEND" = none ]; then echo "  （箱を動かすものが見つからないので、箱とイメージは確かめていません）"; fi
-  for box in $boxes; do echo "  箱        $box（中のファイルも消えます）"; done
+  for box in $boxes; do echo "  箱        ${box}（中のファイルも消えます）"; done
   for ref in $images; do echo "  イメージ  $ref"; done
-  [ ! -d "$STATE_DIR" ] || echo "  記録      $STATE_DIR（パスワード、run で受け取った差分 $runs 件）"
+  [ "$old" = 0 ] || echo "  イメージ  更新で残った古いもの $old 個"
+  [ ! -d "$STATE_DIR" ] || echo "  記録      ${STATE_DIR}（パスワード、run で受け取った差分 $runs 件）"
   [ -z "$installed" ] || echo "  本体      $APP_DIR と $LINK"
+  if [ -n "$dry" ]; then echo "（--dry-run なので、何も消していません）"; return 0; fi
   if [ -z "$yes" ]; then
     printf '消しますか？ [y/N] '
     read -r a || a=""
@@ -1081,11 +1100,7 @@ cmd_uninstall() {
       *)     "$CLI" image rm "$ref" ;;
     esac >/dev/null || { info "could not remove the image $ref"; left=1; }
   done
-  # 更新したときに名前が外れて残った、古いイメージ（ほかのもののイメージには触らない）
-  case "$BACKEND" in
-    docker|podman) "$CLI" image prune -f --filter \
-      label=org.opencontainers.image.source=https://github.com/igarinpiano/sandux >/dev/null 2>&1 || true ;;
-  esac
+  [ "$old" = 0 ] || "$CLI" image prune -f --filter "$OUR_LABEL" >/dev/null 2>&1 || true   # ほかのもののイメージには触らない
   rm -rf "${STATE_DIR:?}"
   if [ -n "$installed" ]; then
     [ "$(readlink "$LINK" 2>/dev/null || true)" != "$APP_DIR/bin/sandux" ] || rm -f "$LINK"

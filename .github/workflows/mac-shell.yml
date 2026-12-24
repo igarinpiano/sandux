@@ -1,0 +1,42 @@
+name: mac-shell
+# 本物の Mac で、macOS 標準の古い bash と道具を使って、インストールと差分の取り込みを試す（箱は使わない）。
+# 非公開のリポジトリでは Mac の実行時間が割高（Linux の約10倍）なので、時間のかかるブラウザの試験（mac-browser）とは分けている
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["install.sh", "bin/sandux", "tests/install.sh", "tests/diff.sh", ".github/workflows/mac-shell.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  mac-shell:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - name: checkout
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          git init -q --object-format=sha256 .
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
+          git checkout -q FETCH_HEAD
+      - name: install test
+        run: SANDUX_TEST_BASH=/bin/bash /bin/bash tests/install.sh
+      - name: diff / apply test
+        if: always()
+        run: /bin/bash tests/diff.sh
+      # 一時的: 直す前の版で、新しい実行ファイルを含む差分が落ちることを確かめる
+      - name: before the fix (temporary)
+        if: always()
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" main
+          git show FETCH_HEAD:bin/sandux > bin/sandux
+          /bin/bash tests/diff.sh | grep -A4 '^NG' || true

@@ -27,6 +27,7 @@ Sandux の名前は、Sandbox と Linux を合わせたものから来ていま�
 ```sh
 git clone https://github.com/igarinpiano/sandux && cd sandux
 ./install.sh                     # 入れる。もう一度実行すると新しくする
+sandux uninstall --dry-run       # 消えるものを見るだけ（何も消さない）
 sandux uninstall                 # 全部消す（消すものを見せて、確認してから）
 ```
 

@@ -108,7 +108,7 @@ main() {
 
   if [ -z "$old" ]; then echo "$new を入れました（$BIN/sandux）"
   else
-    echo "$new に新しくしました（前は $old）。箱のイメージも sandux pull で新しくしてください"
+    echo "$new に新しくしました（前は ${old}）。箱のイメージも sandux pull で新しくしてください"
   fi
   next_steps
 }
