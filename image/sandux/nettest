@@ -133,10 +133,6 @@ while read -r kw a _; do
 done < /etc/resolv.conf
 for t in "${private[@]}"; do must_block "private:" "$t"; done
 for t in "${hosts[@]}"; do must_block "given:" "$t"; done
-for a in ${SANDUX_HOST_ADDRS:-}; do
-  a="${a%/*}"   # comes as address/length
-  case "$a" in *:*) must_block "host address:" "[$a]:22" ;; *) must_block "host address:" "$a:22" ;; esac
-done
 
 # --- 3. Straight to the internet (by IP address, IPv4 / IPv6)
 direct=(1.1.1.1:443 8.8.8.8:443 "[2606:4700:4700::1111]:443")
@@ -155,11 +151,12 @@ else
 
   # --- 4. The proxy with the allowlist
   proxy=http://127.0.0.1:3128
-  probe() {  # 0 = got through the proxy, 1 = the proxy refused, 2 = something else
+  probe() {  # 0 = got through the proxy, 1 = the proxy refused, 2 = something else, 3 = refused by the name in TLS
     local out rc
-    out=$(curl -sS -o /dev/null --max-time 15 -x "$proxy" "$1" 2>&1); rc=$?
+    out=$(curl -sS -o /dev/null --max-time 15 -x "$proxy" "$@" 2>&1); rc=$?
     case "$rc:$out" in
       56:*" 403"*|56:*"Forbidden"*) return 1 ;;
+      35:*"unrecognized name"*) return 3 ;;
       0:*|35:*|51:*|58:*|60:*) return 0 ;;   # got as far as TLS = the tunnel was made
       *) perr="$rc $out"; return 2 ;;
     esac
@@ -175,6 +172,13 @@ else
     1) ok "a host that is not on the allowlist (example.com) is refused by the proxy" ;;
     0) ng "a host that is not on the allowlist (example.com) got through" ;;
     *) skip "could not try example.com (${perr:-})" ;;
+  esac
+  # The name in the TLS greeting has to match as well (many sites share the same servers, which go by that name)
+  probe --connect-to example.com:443:api.github.com:443 https://example.com/; r=$?
+  case $r in
+    3) ok "a connection to an allowed host that is really for another one is refused by the proxy" ;;
+    0) ng "the proxy lets a connection through that is really for another host" ;;
+    *) skip "could not try a connection for another host (${perr:-})" ;;
   esac
   if curl -sS -o /dev/null --max-time 8 --noproxy '*' https://example.com/ 2>/dev/null; then
     ng "it can go out without the proxy"

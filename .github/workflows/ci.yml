@@ -32,6 +32,10 @@ jobs:
           fi
       - name: diff / apply test
         run: tests/diff.sh
+      - name: proxy and system call filter test
+        run: tests/proxy.py && tests/seccomp.py
+      - name: test of what happens when something goes wrong
+        run: tests/faults.sh
       - name: install test
         run: tests/install.sh
 

@@ -22,7 +22,7 @@ mode="${SANDUX_MODE:-dev}"
 case "$mode" in research|dev) ;; *) log "unknown SANDUX_MODE '$mode' (research or dev)"; exit 2 ;; esac
 
 install -d -m 0755 /etc/sandux/run
-install -d -m 0755 -o tinyproxy -g tinyproxy /var/log/sandux
+install -d -m 0755 -o sandux-proxy -g sandux-proxy /var/log/sandux
 echo "$mode" > /etc/sandux/run/mode
 # With Podman, --no-hosts leaves /etc/hosts as it is in the image. It may be missing or empty, or, in an image built
 # with Podman, not readable by agent. In every case, make sure that agent can look up localhost
@@ -40,6 +40,14 @@ fi
 if [ "${SANDUX_IPV6:-}" = 1 ]; then echo on > /etc/sandux/run/ipv6
 else echo off > /etc/sandux/run/ipv6; echo 'precedence ::ffff:0:0/96  100' > /etc/gai.conf; fi
 
+# What every process below gets. Drop all capabilities, and use no_new_privs so that they cannot be regained.
+# seccomp stops vsock (a channel between the VM and the host, which nftables cannot block) and parts of the kernel that
+# are of no use here. Docker and Podman stop most of them in their default profile, but Apple container has none
+drop=(--inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs --seccomp-filter /etc/sandux/no-vsock.bpf)
+if ! setpriv "${drop[@]}" -- /bin/true; then
+  log "this kernel does not accept the seccomp filter. Refusing to start."; exit 1
+fi
+
 # --- 2. Dev mode: the proxy with the allowlist
 proxy_env=()
 if [ "$mode" = dev ]; then
@@ -48,27 +56,25 @@ if [ "$mode" = dev ]; then
     tr ', ' '\n\n' <<<"${SANDUX_ALLOW:-}"
   } | sed 's/\s//g' | grep -v '^$' | sort -u | while read -r host; do
     # Only example.com / .example.com / *.example.com are accepted
-    # (a bare "*" or the like would break the filter's regular expressions, and the proxy would not start)
+    # (bin/sandux refuses anything else before it gets this far)
     if ! [[ $host =~ ^(\*?\.)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$ ]]; then
       log "ignoring bad allowlist entry: $host"; continue
     fi
-    case "$host" in
-      .*|\**) dom="${host#\*}"; dom="${dom#.}"; echo "^(.+\\.)?${dom//./\\.}\$" ;;
-      *)       echo "^${host//./\\.}\$" ;;
-    esac
-  done > /etc/sandux/run/filter
-  cp /etc/sandux/tinyproxy.conf /etc/sandux/run/tinyproxy.conf
-  if [ -n "${SANDUX_UPSTREAM_PROXY:-}" ]; then
-    echo "Upstream http ${SANDUX_UPSTREAM_PROXY}" >> /etc/sandux/run/tinyproxy.conf
-  fi
-  chmod 0644 /etc/sandux/run/filter /etc/sandux/run/tinyproxy.conf
-  tinyproxy -c /etc/sandux/run/tinyproxy.conf
+    echo "${host#\*}"
+  done > /etc/sandux/run/allowlist
+  chmod 0644 /etc/sandux/run/allowlist
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  setpriv --reuid=sandux-proxy --regid=sandux-proxy --clear-groups "${drop[@]}" \
+    -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 TZ="${TZ:-}" UPSTREAM="${SANDUX_UPSTREAM_PROXY:-}" \
+       /bin/bash -c 'while :; do
+         /usr/local/lib/sandux/proxy /etc/sandux/run/allowlist /var/log/sandux/proxy.log ${UPSTREAM:+--upstream "$UPSTREAM"}
+         sleep 1; done' </dev/null >/etc/sandux/run/proxy.err 2>&1 &
   up=""
   for _ in $(seq 50); do
     (exec 3<>/dev/tcp/127.0.0.1/3128) 2>/dev/null && { up=1; break; }
     sleep 0.1
   done
-  [ -n "$up" ] || { log "the allowlist proxy did not start. Refusing to start."; exit 1; }
+  [ -n "$up" ] || { cat /etc/sandux/run/proxy.err >&2; log "the allowlist proxy did not start. Refusing to start."; exit 1; }
   p=http://127.0.0.1:3128
   proxy_env=(
     NODE_USE_ENV_PROXY=1   # without this, Node.js's fetch and http ignore the settings below
@@ -76,7 +82,7 @@ if [ "$mode" = dev ]; then
     "NO_PROXY=localhost,127.0.0.1,::1" "no_proxy=localhost,127.0.0.1,::1"
     "PLAYWRIGHT_MCP_PROXY_SERVER=$p"
   )
-  log "dev mode: only allowlisted hosts via the proxy ($(wc -l < /etc/sandux/run/filter) entries)"
+  log "dev mode: only allowlisted hosts via the proxy ($(wc -l < /etc/sandux/run/allowlist) entries)"
 else
   log "research mode: public internet allowed, private networks blocked"
 fi
@@ -95,9 +101,6 @@ chown root:agent /etc/sandux/run/vnc-passwd
 chmod 0640 /etc/sandux/run/vnc-passwd
 unset vnc_pw SANDUX_VNC_PASSWORD
 
-#   Drop all capabilities, and use no_new_privs so that they cannot be regained
-drop=(--inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs)
-
 #   noVNC (websockify) runs as a different user from agent. Your own browser opens its pages, so the AI must not
 #   be able to stop it or replace what it serves
 setpriv --reuid=sandux-web --regid=sandux-web --clear-groups "${drop[@]}" \
@@ -106,14 +109,7 @@ setpriv --reuid=sandux-web --regid=sandux-web --clear-groups "${drop[@]}" \
   </dev/null >/etc/sandux/run/novnc.log 2>&1 &
 
 # --- 4. Drop the privileges and switch to agent
-#   seccomp stops vsock (a channel between the VM and the host, which nftables cannot block) and io_uring.
-#   Docker and Podman stop them in their default seccomp profile, but Apple container has none
-if setpriv --no-new-privs --seccomp-filter /etc/sandux/no-vsock.bpf -- /bin/true 2>/dev/null; then
-  drop+=(--seccomp-filter /etc/sandux/no-vsock.bpf)
-else
-  log "warning: this kernel does not accept the seccomp filter; vsock is not blocked"
-fi
-exec setpriv --reuid=agent --regid=agent --init-groups "${drop[@]}" \
-  -- /usr/bin/env -u SANDUX_VNC_PASSWORD HOME=/home/agent USER=agent LOGNAME=agent \
-     SANDUX_MODE="$mode" "${proxy_env[@]}" \
-     /usr/bin/tini -s -- /usr/local/lib/sandux/session
+#   (the environment is set before that, so that agent never sees the addresses of the host's network in it)
+#   Processes that come in later with exec get the same treatment from ctr_agent in bin/sandux
+exec /usr/bin/env -u SANDUX_HOST_ADDRS HOME=/home/agent USER=agent LOGNAME=agent SANDUX_MODE="$mode" "${proxy_env[@]}" \
+  setpriv --reuid=agent --regid=agent --init-groups "${drop[@]}" -- /usr/bin/tini -s -- /usr/local/lib/sandux/session

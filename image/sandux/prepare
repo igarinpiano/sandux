@@ -9,6 +9,10 @@ mkdir -p "$d"
 cd /work
 tar -x
 git init -q --object-format="$format"
+# Take files exactly as they are, whatever the repository's .gitattributes says about line endings, Git LFS and so on.
+# Otherwise the baseline would differ from the original commit, and the diff could not be applied to it
+mkdir -p .git/info
+echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes
 # -f: put committed files that match .gitignore into the baseline too (or their changes would not show in the diff)
 git add -A -f
 git -c user.name=sandux -c user.email=sandux@localhost -c commit.gpgsign=false \

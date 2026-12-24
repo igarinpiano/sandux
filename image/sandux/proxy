@@ -1,0 +1,287 @@
+#!/usr/bin/python3 -I
+"""The way out in dev mode: a proxy that lets only the hosts on the allowlist through.
+
+  proxy ALLOWLIST LOG [--port N] [--upstream HOST:PORT]
+
+Run by the entrypoint as a user of its own (sandux-proxy), the only one that can go out in dev mode.
+
+- HTTPS: CONNECT to port 443 of a host on the allowlist. Many sites share the same servers (CDNs), which go by the name
+  in the TLS greeting (SNI), so that name has to be the host that was asked for. A greeting that hides its real name
+  (ECH) is refused. Chromium sends one with every connection unless told not to (chromium-policy.json)
+- http:// is not passed on. A host on the allowlist is redirected to https://
+- What is inside the encrypted connection cannot be seen here
+"""
+import asyncio
+import ipaddress
+import logging
+import logging.handlers
+import re
+import resource
+import socket
+import sys
+
+MAX_HEAD, MAX_HELLO = 65536, 131072
+GREETING_SECONDS, CONNECT_SECONDS = 30, 20
+NAME = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)*")
+log = logging.getLogger("proxy")
+
+
+class Refused(Exception):
+    """The connection must not go on. The message says why, for the log."""
+
+
+# ---------------------------------------------------------------- allowlist
+def load(path):
+    """One entry per line: example.com (only that host) or .example.com (the domain and all its subdomains)"""
+    with open(path, encoding="ascii") as f:
+        return {line.strip().lower() for line in f if line.strip()}
+
+
+def allowed(host, entries):
+    if not NAME.fullmatch(host):
+        return False
+    labels = host.split(".")
+    return host in entries or any("." + ".".join(labels[i:]) in entries for i in range(len(labels)))
+
+
+def is_address(host):
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+# ---------------------------------------------------------------- the TLS greeting
+class Reader:
+    """Reads a part of a TLS message strictly: nothing may be missing, and nothing left over"""
+
+    def __init__(self, data):
+        self.data, self.at = data, 0
+
+    def take(self, n):
+        part = self.data[self.at:self.at + n]
+        if len(part) != n:
+            raise Refused("broken TLS greeting")
+        self.at += n
+        return part
+
+    def vector(self, size):
+        """A length in SIZE bytes, then that many bytes"""
+        return self.take(int.from_bytes(self.take(size), "big"))
+
+    def more(self):
+        return self.at < len(self.data)
+
+
+def server_name(hello):
+    """The host name in a ClientHello (without its 4-byte header), or None if there is none"""
+    r = Reader(hello)
+    r.take(2 + 32)      # version, random
+    r.vector(1)         # session id
+    r.vector(2)         # cipher suites
+    r.vector(1)         # compression methods
+    if not r.more():
+        return None
+    extensions, name, seen = Reader(r.vector(2)), None, set()
+    if r.more():
+        raise Refused("broken TLS greeting")
+    while extensions.more():
+        kind = int.from_bytes(extensions.take(2), "big")
+        body = extensions.vector(2)
+        if kind in seen:
+            raise Refused("broken TLS greeting")
+        seen.add(kind)
+        if kind == 0xFE0D:
+            raise Refused("the TLS greeting hides the name (ECH)")
+        if kind == 0:
+            outer = Reader(body)
+            names = Reader(outer.vector(2))
+            if outer.more() or names.take(1) != b"\0":
+                raise Refused("broken TLS greeting")
+            name = names.vector(2).decode("ascii", "replace").lower()
+            if names.more():
+                raise Refused("broken TLS greeting")
+    return name
+
+
+def check_hello(hello, host):
+    name = server_name(hello)
+    if name != (None if is_address(host) else host):
+        raise Refused(f"the TLS greeting names {name!r}" if name else "the TLS greeting names no host")
+
+
+async def read_record(reader):
+    head = await reader.readexactly(5)
+    size = int.from_bytes(head[3:], "big")
+    if head[1] != 3 or not 0 < size <= 16384 + 256:
+        raise Refused("not TLS")
+    return head[0], head, await reader.readexactly(size)
+
+
+def is_hello(kind, body, greeted):
+    if kind != 22 or body[0] != 1:
+        return False
+    # After the first greeting this may also be an encrypted message that happens to start with the same byte
+    # (TLS 1.2). Compare the length and version too, where a real greeting always has these values
+    return not greeted or len(body) < 5 or (body[1] <= 1 and body[4] == 3)
+
+
+async def pass_greeting(reader, writer, host):
+    """Passes on what the client sends until encryption starts, checking every greeting in it. There can be two: a
+    server may ask for another one (HelloRetryRequest)"""
+    greeted = False
+    while True:
+        kind, raw, body = await read_record(reader)
+        raw += body
+        hello = is_hello(kind, body, greeted)
+        if hello:
+            while len(body) < 4 or len(body) < 4 + int.from_bytes(body[1:4], "big"):
+                if len(body) > MAX_HELLO:
+                    raise Refused("the TLS greeting is too long")
+                more, head, part = await read_record(reader)
+                if more != 22:
+                    raise Refused("broken TLS greeting")
+                raw, body = raw + head + part, body + part
+            if len(body) != 4 + int.from_bytes(body[1:4], "big"):
+                raise Refused("broken TLS greeting")
+            check_hello(body[4:], host)
+            greeted = True
+        elif not greeted:
+            raise Refused("not TLS")
+        writer.write(raw)
+        await writer.drain()
+        if not hello and kind != 20:    # 20 (change cipher spec) comes before the second greeting
+            return
+
+
+# ---------------------------------------------------------------- connections
+async def pump(reader, writer):
+    while data := await reader.read(65536):
+        writer.write(data)
+        await writer.drain()
+    if writer.can_write_eof():
+        writer.write_eof()
+
+
+def keepalive(writer):
+    """Notice in about 2 minutes when the other side is gone, however long a connection may be quiet otherwise"""
+    s = writer.get_extra_info("socket")
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for option, value in ((socket.TCP_KEEPIDLE, 60), (socket.TCP_KEEPINTVL, 15), (socket.TCP_KEEPCNT, 4)):
+        s.setsockopt(socket.IPPROTO_TCP, option, value)
+
+
+async def connect(host, upstream):
+    if not upstream:
+        return await asyncio.open_connection(host, 443, happy_eyeballs_delay=0.25)
+    reader, writer = await asyncio.open_connection(*upstream, limit=MAX_HEAD)
+    try:
+        writer.write(f"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n".encode())
+        status = (await reader.readuntil(b"\r\n\r\n")).split(b"\r\n")[0].decode("latin-1")
+        if status.split(" ")[1:2] != ["200"]:
+            raise OSError(f"the upstream proxy answered {status!r}")
+    except BaseException:
+        writer.close()
+        raise
+    return reader, writer
+
+
+def answer(writer, status, text, *headers):
+    body = (text + "\n").encode()
+    head = [f"HTTP/1.1 {status}", "Content-Type: text/plain; charset=utf-8", f"Content-Length: {len(body)}",
+            "Connection: close", *headers]
+    writer.write("\r\n".join(head).encode("latin-1") + b"\r\n\r\n" + body)
+
+
+def refuse_host(writer, host):
+    log.info("DENY %r: not on the allowlist", host[:255])
+    answer(writer, "403 Not on the sandux allowlist",
+           "sandux: this host is not on the allowlist, so dev mode does not let it through.\n"
+           "To allow it, make the box with: sandux start --allow HOST")
+
+
+async def handle(reader, writer, allowlist, upstream):
+    try:
+        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), GREETING_SECONDS)
+        method, target, version = head.split(b"\r\n")[0].decode("ascii").split(" ")
+        if not version.startswith("HTTP/1."):
+            raise ValueError
+    except (ValueError, asyncio.LimitOverrunError):
+        return answer(writer, "400 Bad Request", "sandux: this is a proxy")
+    entries = load(allowlist)
+
+    if method != "CONNECT":
+        m = re.fullmatch(r"http://([^/?#@:]+)(?::80)?([/?][!-~]*)?", target, re.IGNORECASE)
+        if not m:
+            return answer(writer, "403 Forbidden", "sandux: only https:// (port 443) goes through this proxy")
+        host, path = m[1].lower(), m[2] or "/"
+        if not allowed(host, entries):
+            return refuse_host(writer, host)
+        status = "301 Moved Permanently" if method in ("GET", "HEAD") else "308 Permanent Redirect"
+        return answer(writer, status, "sandux: use https://", f"Location: https://{host}{path}")
+
+    host, _, port = target.lower().rpartition(":")
+    if not allowed(host, entries):
+        return refuse_host(writer, host)
+    if port != "443":
+        log.info("DENY %s: port %r", host, port[:10])
+        return answer(writer, "403 Forbidden", "sandux: only port 443 goes through this proxy")
+    try:
+        up_reader, up_writer = await asyncio.wait_for(connect(host, upstream), CONNECT_SECONDS)
+    except (OSError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as e:   # TimeoutError is an OSError
+        log.info("FAIL %s: %s", host, str(e) or "timeout")
+        return answer(writer, "502 Bad Gateway", "sandux: could not connect to this host")
+    tasks = []
+    try:
+        for w in (writer, up_writer):
+            keepalive(w)
+        writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        tasks = [asyncio.create_task(pump(up_reader, writer))]
+        try:
+            await asyncio.wait_for(pass_greeting(reader, up_writer, host), GREETING_SECONDS)
+        except Refused as e:
+            log.info("DENY %s: %s", host, e)
+            writer.write(b"\x15\x03\x03\x00\x02\x02\x70")       # TLS alert: unrecognized name
+            return None
+        log.info("OK %s", host)
+        tasks.append(asyncio.create_task(pump(reader, up_writer)))
+        await asyncio.gather(*tasks)
+    finally:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        up_writer.close()
+
+
+async def main(argv):
+    allowlist, log_file, options = argv[0], argv[1], dict(zip(argv[2::2], argv[3::2]))
+    # The AI decides how much is written here, so keep only the last few MB
+    to = logging.handlers.RotatingFileHandler(log_file, maxBytes=4 << 20, backupCount=1)
+    to.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+    log.addHandler(to)
+    log.setLevel(logging.INFO)
+    log.propagate = False
+    upstream = None
+    if options.get("--upstream"):
+        host, _, port = options["--upstream"].rpartition(":")
+        upstream = host.strip("[]"), int(port)
+    load(allowlist)      # stop here if it cannot be read
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (hard if hard != resource.RLIM_INFINITY else soft, hard))
+
+    async def client(reader, writer):
+        try:
+            await handle(reader, writer, allowlist, upstream)
+        except (OSError, EOFError):     # the client or the server went away (EOFError: in the middle of something)
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(client, "127.0.0.1", int(options.get("--port", 3128)), limit=MAX_HEAD)
+    log.info("START %d entries on the allowlist", len(load(allowlist)))
+    await server.serve_forever()
+
+
+if __name__ == "__main__":
+    asyncio.run(main(sys.argv[1:]))

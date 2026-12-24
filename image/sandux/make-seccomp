@@ -1,38 +1,61 @@
 #!/usr/bin/python3 -I
-"""Writes the seccomp filter (BPF) for agent to standard output. Run once, when the image is built.
+"""Writes the seccomp filter (BPF) for everything but the firewall to standard output. Run once, when the image is built.
 
 What it stops:
-  socket(AF_VSOCK, ...)  a channel between the VM and the host (or the process that manages the VM). It is not IP,
-                         so nftables cannot block it
-  io_uring_setup         can make sockets in a way that seccomp does not see, so it is stopped too
-Leaves all other system calls alone (with Docker and Podman, the default profile restricts them further).
+  vsock          a channel between the VM and the host (or the process that manages the VM). It is not IP, so nftables
+                 cannot block it. Only the kinds of socket in FAMILIES can be made
+  nf_tables      the kernel's firewall, by the back door of a user namespace (in the past a common way to break in)
+  io_uring       can make sockets in a way that seccomp does not see
+  the rest of REFUSED   parts of the kernel that are of no use here, but would help to break into it
+Leaves all other system calls alone (with Docker and Podman, the default profile restricts them further). Programs for
+another kind of processor (32-bit ones) cannot run at all: their system calls have other numbers.
 """
 import struct
 import sys
 
-LD, JEQ, RET = 0x20, 0x15, 0x06     # BPF_LD|W|ABS, BPF_JMP|JEQ|K, BPF_RET|K
-NR, ARCH, ARG0 = 0, 4, 16           # offsets in struct seccomp_data (little-endian)
+LD, JEQ, JGE, RET = 0x20, 0x15, 0x35, 0x06      # BPF_LD|W|ABS, BPF_JMP|JEQ|K, BPF_JMP|JGE|K, BPF_RET|K
+NR, ARCH, ARG0, ARG2 = 0, 4, 16, 32             # offsets in struct seccomp_data (little-endian)
 ALLOW, ERRNO = 0x7FFF0000, 0x00050000
-X86_64, AARCH64 = 0xC000003E, 0xC00000B7
-AF_VSOCK, EAFNOSUPPORT, ENOSYS = 40, 97, 38
-IO_URING_SETUP = 425                # the same number on x86_64 and arm64
+EPERM, ENOSYS, EAFNOSUPPORT = 1, 38, 97
+FAMILIES = {"AF_UNIX": 1, "AF_INET": 2, "AF_INET6": 10, "AF_NETLINK": 16}
+NETLINK_NETFILTER = 12
 
-# (label, instruction, value, where to go if true, where to go if false). None means the next line
-prog = [
-    ("", LD, ARCH, None, None),
-    ("", JEQ, X86_64, "x86", "not_x86"),
-    ("x86", LD, NR, None, None),
-    ("", JEQ, 41, "socket", "other"),
-    ("not_x86", JEQ, AARCH64, "arm", "allow"),
-    ("arm", LD, NR, None, None),
-    ("", JEQ, 198, "socket", "other"),
-    ("socket", LD, ARG0, None, None),
-    ("", JEQ, AF_VSOCK, "no_vsock", "allow"),
-    ("other", JEQ, IO_URING_SETUP, "no_uring", "allow"),
-    ("allow", RET, ALLOW, None, None),
-    ("no_vsock", RET, ERRNO | EAFNOSUPPORT, None, None),
-    ("no_uring", RET, ERRNO | ENOSYS, None, None),
-]
+# System call numbers: (x86_64, arm64)
+MACHINES = (0xC000003E, 0xC00000B7)
+SOCKET = (41, 198)
+REFUSED = {
+    "io_uring_setup": (425, 425), "io_uring_enter": (426, 426), "io_uring_register": (427, 427),
+    "bpf": (321, 280), "perf_event_open": (298, 241), "userfaultfd": (323, 282),
+    "add_key": (248, 217), "request_key": (249, 218), "keyctl": (250, 219),
+    "syslog": (103, 116),      # the kernel's messages (dmesg)
+}
+
+
+def program():
+    """(label, instruction, value, where to go if true, where to go if false). None means the next line"""
+    for i, machine in enumerate(MACHINES):
+        yield f"machine{i}", LD, ARCH, None, None
+        yield "", JEQ, machine, None, f"machine{i + 1}"
+        yield "", LD, NR, None, None
+        yield "", JGE, 0x40000000, "enosys", None       # x32: a second set of numbers on x86_64
+        yield "", JEQ, SOCKET[i], "socket", None
+        for name, numbers in REFUSED.items():
+            yield "", JEQ, numbers[i], "enosys" if name.startswith("io_uring") else "eperm", None
+        yield "", RET, ALLOW, None, None
+    yield f"machine{len(MACHINES)}", RET, ERRNO | ENOSYS, None, None
+    yield "socket", LD, ARG0, None, None
+    yield "", JEQ, FAMILIES["AF_NETLINK"], "netlink", None
+    for family in FAMILIES.values():
+        yield "", JEQ, family, "allow", None
+    yield "", RET, ERRNO | EAFNOSUPPORT, None, None
+    yield "netlink", LD, ARG2, None, None
+    yield "", JEQ, NETLINK_NETFILTER, "eperm", "allow"
+    yield "allow", RET, ALLOW, None, None
+    yield "eperm", RET, ERRNO | EPERM, None, None
+    yield "enosys", RET, ERRNO | ENOSYS, None, None
+
+
+prog = list(program())
 at = {label: i for i, (label, *_) in enumerate(prog) if label}
 
 

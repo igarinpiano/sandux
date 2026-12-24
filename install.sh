@@ -20,7 +20,12 @@ BIN="$HOME/.local/bin"
 work=""
 
 die() { echo "sandux: $*" >&2; exit 1; }
-cleanup() { [ -z "$work" ] || rm -rf "$work"; }
+cleanup() {
+  [ -n "$work" ] || return 0
+  # Stopped while the versions were being swapped: put the old one back
+  [ -e "$APP" ] || [ ! -d "$work/old" ] || mv "$work/old" "$APP"
+  rm -rf "$work"
+}
 
 # Put only what sandux needs into $work/app; write the version (commit) to VERSION and where it came from to SOURCE
 # (sandux update gets the new version from the same place)
