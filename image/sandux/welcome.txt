@@ -14,5 +14,6 @@
   Logging in to Claude Code: when the URL appears, press c, then Cmd+C, and open
   it in your own browser, not in the box. Paste the code you get with Cmd+V.
 
-  To step in, press Esc in this terminal first, to stop Claude Code.
+  To step in, press Esc in this terminal first, to stop Claude Code. While it
+  uses the desktop, there is also a Stop button at the bottom right.
 

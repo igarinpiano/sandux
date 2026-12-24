@@ -15,7 +15,7 @@ Inside the box, Claude Code runs commands and drives a real browser. You open th
 - **Let the agent work without approving every step.** It works in a box you can throw away.
 - **Take back only the diff.** The box gets a copy of your repository, and you get the changes as a patch. Before you apply it, Sandux points out changes that deserve a closer look.
 - **Watch it work.** The box's terminal and Chromium show up in a browser tab.
-- **Let it use the desktop.** Claude Code can see the screen and use the mouse and keyboard, and you can step in at any time.
+- **Let it use the desktop.** Claude Code can see the screen and use the mouse and keyboard, with a Stop button for you.
 - **Limit where it can connect.** By default the box only reaches a short list of hosts, such as GitHub, npm, PyPI and official documentation sites.
 
 The name is Sandbox + Linux.
@@ -26,7 +26,7 @@ The name is Sandbox + Linux.
 | --- | --- |
 | Mac | Apple silicon, macOS 26 or later, and [Apple container](https://github.com/apple/container) |
 | Linux | x86_64 or arm64, with Docker or Podman (rootless Podman works) |
-| Disk space | About 700 MB to download and about 2.3 GB for the image, plus a few GB to work with |
+| Disk space | About 800 MB to download and about 2.7 GB for the image, plus a few GB to work with |
 | To use Claude Code | A Claude account or an Anthropic API key |
 
 On Windows it should work inside Ubuntu on WSL2, but this has not been tested.

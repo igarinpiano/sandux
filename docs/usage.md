@@ -12,6 +12,7 @@ sandux --allow example.com   # 開発モードの許可リストに足す（先�
 sandux view                  # 画面の URL とパスワードをもう一度出して、開く
 sandux shell                 # 箱の端末（tmux）に入る
 sandux logs                  # 起動ログ
+sandux cp ./report.md lab:   # 箱にファイルを入れる・取り出す（下の「ファイルをやり取りする」）
 sandux stop                  # 止める
 sandux reset lab             # 名前付きの箱を消して、初期化する
 sandux list                  # 一覧
@@ -25,7 +26,34 @@ sandux list                  # 一覧
 - 最小化した窓は、画面の下のタスクバーから戻せます。ブラウザを閉じたときは、左下の「Browser」で開き直せます（ログインなどの状態は残ります）。端末は、閉じても `exit` しても自動で開き直します。箱を止めるのは `sandux stop` です
 - 画面は `127.0.0.1` だけで開き、起動ごとに作るパスワードが要ります（`~/.local/state/sandux/<箱>/vnc-password`）
 - AI の作業に割り込むときは、先に箱の端末で `Esc` を押して Claude Code を止めてください
+- 箱の時刻は、手元のパソコンのタイムゾーンに合わせます
 - 箱の中に `sudo` はありません。道具を足したいときは、[`Containerfile`](../Containerfile) に書いて `sandux build` で作り直します
+
+## ファイルをやり取りする（`cp`）
+
+```sh
+sandux cp ~/src/myproject lab:      # 箱の /work/myproject に入れる
+sandux cp a.png b.png lab:images/   # 箱の /work/images/ に入れる
+sandux cp lab:report.md .           # 箱の /work/report.md を取り出す
+sandux cp :report.md .              # 動いている箱が1つだけなら、名前を省ける
+```
+
+- 使い捨ての箱でも使えます。箱の名前は `sandux list` で分かります
+- フォルダは丸ごとコピーします。`.env` や `.git` も入るので、キーなどが入ったときは知らせます。コミットした内容だけを渡して差分を受け取るなら、`sandux run` が向いています
+- 箱にも手元にも、同じ名前のものがあれば止まります。`--force` で置き換えますが、手元の**フォルダ**は置き換えません
+- 取り出すときは、外を指すリンクなどを取り除き、気をつけるべきファイル（スクリプトや設定など）を知らせます。中身は AI が作ったものなので、使う前に確かめてください。一度に 4GB までです
+
+## 箱に入っているもの
+
+Node.js、Python（`venv` と `pip`）、C / C++ のコンパイラ、Git、`gh`、Chromium が入っています。ほかの言語は [mise](https://mise.jdx.dev/) で入れます（Claude に頼めば入れてくれます）。
+
+```sh
+mise use -g rust go java        # 例。バージョンは go@1.25 のように書く
+```
+
+開発モードのままで、Python・Rust・Go・Java（Gradle / Maven）・Ruby・Deno・Bun・.NET を入れて、パッケージを取り、動かすところまで確かめています（Zig は入れるところまで）。PHP など、ほかのものは `--allow` で行き先を足す必要があるかもしれません。React や Next.js、TypeScript、Docker などの公式文書も読めます（一覧は[許可リスト](../image/etc/allowlist-dev.txt)）。
+
+`git commit` は設定なしで動きます（名前は `sandux agent`。自分の名前にするなら `git config --global user.name` などで設定してください）。`ssh` はありません。`git@github.com:` の URL は、自動で HTTPS に読み替えます。
 
 ## コピーと貼り付け
 
@@ -71,7 +99,8 @@ claude --dangerously-skip-permissions    # ほとんど確認しない。箱の�
 箱の Claude Code は、画面を見て、マウスとキーボードで窓を操作できます。設定は要りません。箱の端末で `claude` を起動し、「画面を見て」「ブラウザのメニューから〇〇を開いて」のように頼んでください。`sandux run` の作業でも使えます。
 
 - **ウェブページの操作は、これまでどおり Playwright が主役です**（速くて確実なため）。画面の操作は、それではできないこと（ブラウザ自身のメニューやダイアログ、ほかのプログラム、見た目の確認）に使うよう伝えてあります
-- **いつでも割り込めます。** 画面の上でマウスを動かすと、Claude は次の操作をせずに画面を見直します。止めるときは、箱の端末で `Esc` を押します
+- **いつでも止められます。** Claude が画面を使っている間は、タスクバーの右に「Claude is using the desktop」と赤い「Stop」が出ます。押すと、Claude Code の作業を止め（端末で `Esc` を押すのと同じ）、画面の操作も禁じます。もう一度使わせるときは、同じところに出る「Allow again」を押してください
+- `sandux run` の作業中に Stop を押したときは、画面の操作だけが止まります。作業そのものを止めるには、`sandux run` を動かしている端末で `Ctrl-C` を押します
 - Claude Code が動いている端末には、文字を打ち込みません（自分への質問に、うっかり自分で答えないように）
 - 画面を見るだけなら確認なしで動きます。クリックや入力は、Claude Code の許可の設定に従います
 - 日本語などは貼り付けで入力するので、箱の中のクリップボードが書き換わります（手元のクリップボードには影響しません）
@@ -86,7 +115,7 @@ claude --dangerously-skip-permissions    # ほとんど確認しない。箱の�
 cd ~/src/myproject                       # git リポジトリの中で
 export CLAUDE_CODE_OAUTH_TOKEN=...       # または ANTHROPIC_API_KEY
 sandux run "README の誤字を直して、テストを足して"
-sandux diff                              # 受け取った差分の一覧と注意点
+sandux diff                              # Claude の最後の返事、差分の一覧、注意点
 sandux apply                             # 確かめてから取り込む（コミットはしない）
 ```
 
@@ -98,11 +127,13 @@ sandux apply                             # 確かめてから取り込む（コ�
 
 注意点が出ないことは、安全の保証ではありません。ふつうのソースコードに紛れた変更は、差分を読んで確かめてください。
 
+- 差分に入れるものではないファイル（スクリーンショットやレポートなど）は、箱の `~/out` に置けば、`runs/<日時>/out/` に受け取ります。Claude にもそう伝えてあります
+- `sandux diff` と `sandux apply` は、今いるリポジトリのいちばん新しい記録を使います（なければ、全体でいちばん新しいもの）。`sandux runs` で記録の一覧（リポジトリ、取り込み済みかどうか）を見て、`sandux runs rm <日時>` で消せます
 - `--budget` は、箱の中の Claude Code が自分で守る上限です。箱に渡したキーは AI も読めるので、確実に止めたいときは、Anthropic の管理画面でそのキー自体に上限を付けてください
 - `.gitignore` に当たる新しいファイル（`node_modules/` など）は差分に入りません。あったときは `sandux diff` に名前だけ出ます
 - 改行の変換（`.gitattributes` の `text` や `eol`）は箱の中では行わず、コミットされたままの内容を渡します。Git LFS のファイルは、中身ではなくポインターになります
 - Claude Code の許可の扱いは、既定で `auto` です（`--permission-mode` で変えられます）
-- 受け取ったものは `~/.local/state/sandux/runs/<日時>/` に残ります（`changes.patch`、`log.txt`、生のログ `stream.jsonl`）。一覧は `sandux runs`。箱の中身は信用できないので、受け取る量に上限があります（差分 256MB、ログはそれぞれ最後の 32MB）。生のログには、端末を操る文字が残っていることがあります
+- 受け取ったものは `~/.local/state/sandux/runs/<日時>/` に残ります（`changes.patch`、最後の返事 `answer.txt`、`log.txt`、生のログ `stream.jsonl`）。一覧は `sandux runs`。箱の中身は信用できないので、受け取る量に上限があります（差分 256MB、ログはそれぞれ最後の 32MB）。生のログには、端末を操る文字が残っていることがあります
 - `--command 'CMD'` で、Claude Code の代わりにシェルのコマンドを実行できます（試験用）
 - `--keep` を付けると、終わっても箱を消さずに残します
 

@@ -3,28 +3,21 @@
 #   ~/.sandux-run/task     the request for Claude Code
 #   ~/.sandux-run/command  a shell command to run instead (for testing and so on)
 #   ~/.sandux-run/env      SANDUX_PERMISSION_MODE / SANDUX_BUDGET_USD
+# Files put into ~/out are handed to the user as they are, apart from the diff.
 # At the end it writes the exit code to ~/.sandux-run/exit, which bin/sandux is waiting for outside
 set -uo pipefail
 d="$HOME/.sandux-run"
 # shellcheck disable=SC1091
 [ -f "$d/env" ] && . "$d/env"
+export PYTHONDONTWRITEBYTECODE=1        # or __pycache__ would end up in the diff
+mkdir -p "$HOME/out"
 cd /work || exit 1
 : > "$d/log"
 say() { printf '%s\n' "$*" | tee -a "$d/log"; }
 
-say "== sandux run: $(date '+%F %T')"
-if [ -f "$d/command" ]; then
-  say "== running the command"
-  bash "$d/command" 2>&1 | tee -a "$d/log"
-  rc=${PIPESTATUS[0]}
-else
-  mode="${SANDUX_PERMISSION_MODE:-auto}"
-  # The request goes in through standard input (as an argument, one that starts with "- " would be taken for an option)
-  args=(-p --permission-mode "$mode" --output-format stream-json --verbose)
-  [ -n "${SANDUX_BUDGET_USD:-}" ] && args+=(--max-budget-usd "$SANDUX_BUDGET_USD")
-  say "== Claude Code (permission mode: $mode, cost limit: \$${SANDUX_BUDGET_USD:-none})"
-  # Keep the raw log in stream.jsonl, and show only lines made easy to read
-  claude "${args[@]}" < "$d/task" 2>&1 | tee "$d/stream.jsonl" | jq -R -r --unbuffered '
+# Raw log in, lines made easy to read out
+readable() {
+  jq -R -r --unbuffered '
     . as $line |
     (fromjson? | objects) // {type: "raw"} |
     if .type == "assistant" then
@@ -35,8 +28,34 @@ else
     elif .type == "result" then
       "\n== finished (\(.subtype // "?"))  cost: $\(.total_cost_usd // "?")  turns: \(.num_turns // "?")\n\(.result // "")"
     elif .type == "raw" then $line     # lines that are not JSON, such as errors at startup
-    else empty end' | tee -a "$d/log"
-  rc=${PIPESTATUS[0]}
+    else empty end'
+}
+
+# In both cases the output goes to a separate writer rather than through a pipe: a pipe would also wait for whatever the
+# task leaves running in the background (a web server, say), until the time limit
+say "== sandux run: $(date '+%F %T')"
+if [ -f "$d/command" ]; then
+  say "== running the command"
+  exec 4> >(tee -a "$d/log"); writer=$!
+  bash "$d/command" >&4 2>&1 4>&-
+  rc=$?
+else
+  mode="${SANDUX_PERMISSION_MODE:-auto}"
+  # The request goes in through standard input (as an argument, one that starts with "- " would be taken for an option)
+  args=(-p --permission-mode "$mode" --output-format stream-json --verbose --append-system-prompt
+        "You work in a disposable box. When you finish, it is deleted, and the user gets the changes in /work as a diff \
+(without new files that .gitignore covers) and your last message. Put files that are not part of the change, such as \
+screenshots and reports, into $HOME/out: the user gets those too.")
+  [ -n "${SANDUX_BUDGET_USD:-}" ] && args+=(--max-budget-usd "$SANDUX_BUDGET_USD")
+  say "== Claude Code (permission mode: $mode, cost limit: \$${SANDUX_BUDGET_USD:-none})"
+  exec 4> >(tee "$d/stream.jsonl" | readable | tee -a "$d/log"); writer=$!
+  claude "${args[@]}" < "$d/task" >&4 2>&1 4>&-
+  rc=$?
 fi
+exec 4>&-
+# Let the last lines get into the log (normally right away)
+for _ in $(seq 30); do kill -0 "$writer" 2>/dev/null || break; sleep 0.1; done
+[ ! -f "$d/stream.jsonl" ] ||
+  jq -R -r 'fromjson? | objects | select(.type == "result") | .result // empty' "$d/stream.jsonl" > "$d/answer"
 say "== exit code $rc"
 echo "$rc" > "$d/exit"

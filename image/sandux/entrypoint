@@ -81,6 +81,7 @@ if [ "$mode" = dev ]; then
     "HTTP_PROXY=$p" "HTTPS_PROXY=$p" "http_proxy=$p" "https_proxy=$p"
     "NO_PROXY=localhost,127.0.0.1,::1" "no_proxy=localhost,127.0.0.1,::1"
     "PLAYWRIGHT_MCP_PROXY_SERVER=$p"
+    "JAVA_TOOL_OPTIONS=-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=3128 -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=3128"   # Java does not look at the above (for Maven, see session)
   )
   log "dev mode: only allowlisted hosts via the proxy ($(wc -l < /etc/sandux/run/allowlist) entries)"
 else

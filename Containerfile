@@ -29,7 +29,7 @@ ARG MISE_VERSION=latest
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
-    TZ=Asia/Tokyo
+    TZ=Etc/UTC
 
 # sudo is not installed (and the end of this file checks that it is not there)
 RUN apt-get update \
@@ -38,6 +38,7 @@ RUN apt-get update \
       nano vim-tiny unzip xz-utils \
       nftables iproute2 \
       libatomic1 \
+      build-essential pkg-config python3-venv python3-pip python3-dev libssl-dev \
       chromium fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji \
       tigervnc-standalone-server tigervnc-tools novnc python3-websockify \
       openbox tint2 wmctrl xterm x11-xserver-utils \
@@ -94,6 +95,11 @@ RUN useradd --create-home --uid 1000 --shell /bin/bash agent \
  && useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin sandux-proxy \
  && mkdir -p /work /etc/sandux/run /var/log/sandux \
  && chown agent:agent /work
+
+# Git: let commits work without any settings, and fetch git@github.com:... over HTTPS (there is no ssh, and no key)
+RUN git config --system user.name "sandux agent" && git config --system user.email agent@sandux.invalid \
+ && git config --system url.https://github.com/.insteadOf git@github.com: \
+ && git config --system --add url.https://github.com/.insteadOf ssh://git@github.com/
 
 # Teach Claude Code how to use the browser from the start (the skill that comes with Playwright CLI).
 # Everything is handed over to agent further down
