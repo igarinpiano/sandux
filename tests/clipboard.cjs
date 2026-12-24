@@ -120,7 +120,11 @@ const t = (n, ok, d) => {
   t('選んだだけでは、Mac のクリップボードは変わらない', (await getClip()) === 'MAC-SECRET', await getClip());
   const status = () => p.evaluate(() => document.getElementById('noVNC_status').textContent);
   const st0 = await status();
-  t('選び終えると、選べたことを中身つきで知らせる', /C を押すとコピーします.*まだコピーしていません.*箱の文字/.test(st0), st0);
+  t(
+    '選び終えると、選べたことを中身つきで知らせる',
+    /C を押すとコピーします.*まだコピーしていません.*箱の文字/.test(st0),
+    st0,
+  );
   await C();
   t(
     'ふつうのドラッグで選び、キーでコピーできる（日本語も）',

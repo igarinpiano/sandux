@@ -22,9 +22,11 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
-      - run: shellcheck -S warning -s bash bin/sandux image/sandux/{agent-run,entrypoint,export,firewall,nettest,open-url,prepare,proxy-errors,session} tests/*.sh
+      - run: shellcheck -S warning -s bash install.sh bin/sandux image/sandux/{agent-run,entrypoint,export,firewall,nettest,open-url,prepare,proxy-errors,session} tests/*.sh
       - name: diff / apply test
         run: tests/diff.sh
+      - name: install test
+        run: tests/install.sh
 
   image:
     runs-on: ubuntu-24.04
@@ -75,11 +77,19 @@ jobs:
           sudo install -m 0644 daemon.json /etc/docker/daemon.json
           sudo systemctl restart docker
           sudo tests/lan.sh 2>&1 | tee lan.log
+      # 箱とイメージを本当に消すので、ほかの試験が全部終わってから
+      - name: install and uninstall test
+        if: always()
+        env:
+          SANDUX_BACKEND: docker
+        run: |
+          set -o pipefail
+          tests/install.sh --uninstall 2>&1 | tee install.log
       - name: summary
         if: always()
         run: |
           # 結果の行を注釈にも出す（ログを開かなくても見えるように）
-          for f in smoke.log nettest.log clipboard.log lan.log; do
+          for f in smoke.log nettest.log clipboard.log lan.log install.log; do
             [ -f "$f" ] || continue
             grep -E '^(NG|SKIP) ' "$f" | while read -r line; do echo "::warning title=$f::$line"; done
             n_ok=$(grep -c '^OK ' "$f" || true); n_ng=$(grep -c '^NG ' "$f" || true)
@@ -123,6 +133,14 @@ jobs:
         run: |
           set -o pipefail
           SANDUX_NO_OPEN=1 bin/sandux test-net 2>&1 | tee podman-nettest.log
+      # 箱とイメージを本当に消すので、ほかの試験が全部終わってから
+      - name: install and uninstall test
+        if: always()
+        env:
+          SANDUX_BACKEND: podman
+        run: |
+          set -o pipefail
+          tests/install.sh --uninstall 2>&1 | tee podman-install.log
       - name: summary
         if: always()
         run: |

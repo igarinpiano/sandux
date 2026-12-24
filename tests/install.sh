@@ -85,12 +85,12 @@ if [ "${1:-}" = --uninstall ]; then
   "$CLI" tag "$img" "$SANDUX_IMAGE"; "$CLI" tag "$img" ghcr.io/igarinpiano/sandux:test
   # sandux と関係のない箱とイメージ。更新で名前が外れた古いイメージも、sandux のものと、そうでないものを用意する
   "$CLI" tag "$img" other-image:1; "$CLI" run -d --name other-app --entrypoint sleep other-image:1 600 >/dev/null
-  mk() { printf 'FROM scratch\nLABEL %s\nCOPY f /f\n' "$1" > "$w/ctx/Dockerfile"; date +%N > "$w/ctx/f"; "$CLI" build -q -t "$2" "$w/ctx" >/dev/null 2>&1; }
+  # 名前の付いていないイメージを作る（同じ名前で2回取り込むと、前のものから名前が外れる）
+  mk() { local i; for i in 1 2; do date > "$w/f$i"; tar -cf - -C "$w" "f$i" | "$CLI" import -c "LABEL $1" - "$2" >/dev/null 2>&1; done; "$CLI" image rm "$2" >/dev/null 2>&1; }
   dangling() { "$CLI" image ls -q --filter dangling=true --filter "label=$1" | grep -c . || true; }
-  mkdir "$w/ctx"; src=org.opencontainers.image.source=https://github.com/igarinpiano/sandux
-  mk "$src" "$SANDUX_IMAGE-old"; mk "$src" "$SANDUX_IMAGE-old"; mk who=other other-old:1; mk who=other other-old:1
-  "$CLI" image rm "$SANDUX_IMAGE-old" >/dev/null 2>&1
-  [ "$(dangling "$src")" -ge 1 ] || echo "SKIP  名前の外れた古いイメージを用意できなかった"
+  src=org.opencontainers.image.source=https://github.com/igarinpiano/sandux
+  mk "$src" sandux-old:1; mk who=other other-old:1; others="$(dangling who=other)"
+  [ "$(dangling "$src")" -ge 1 ] && [ "$others" -ge 1 ] || ng "試験の用意: 名前の外れたイメージを作れない"
   "$BIN" start --name utest >/dev/null 2>&1 || ng "名前付きの箱を起動できない"
   "$BIN" stop utest >/dev/null 2>&1
   "$BIN" start >/dev/null 2>&1 || ng "使い捨ての箱を起動できない"
@@ -109,8 +109,10 @@ if [ "${1:-}" = --uninstall ]; then
   check "更新で残った古いイメージも消える" test "$(dangling "$src")" = 0
   check "本体、呼び出し口、記録が消える" test ! -e "$APP" -a ! -e "$BIN" -a ! -L "$BIN" -a ! -e "$HOME/.local/state/sandux"
   check "関係のない箱には触らない" test "$("$CLI" inspect -f '{{.State.Running}}' other-app 2>/dev/null)" = true
-  check "関係のないイメージには触らない" test "$("$CLI" image ls -q other-image:1 | wc -l) $([ "$(dangling who=other)" -ge 1 ] && echo old)" = "1 old"
-  [ -z "$(find "$HOME" -type f)" ] && ok "ホームにファイルが1つも残らない" || ng "残ったファイル: $(find "$HOME" -type f | head -3)"
+  check "関係のないイメージには触らない" test "$("$CLI" image ls -q other-image:1 | grep -c .) $(dangling who=other)" = "1 $others"
+  # .docker は、docker のコマンド自身が作る
+  rest="$(find "$HOME" -type f ! -path "$HOME/.docker/*" | head -3)"
+  [ -z "$rest" ] && ok "ホームにファイルが1つも残らない" || ng "残ったファイル: $rest"
   "$CLI" image prune -f --filter label=who=other >/dev/null 2>&1
 fi
 echo "== NG: $fails"
