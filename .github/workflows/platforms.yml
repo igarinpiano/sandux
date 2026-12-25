@@ -52,6 +52,9 @@ jobs:
           $ng = 0
           foreach ($version in '', 'rust') {
             "### $(if ($version) { 'The Rust version' } else { 'bin/sandux' })"
+            # A browser that is already running takes the address over, and then no process shows it. So close the one from before
+            Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            foreach ($i in 1..10) { if (-not (Get-Process msedge -ErrorAction SilentlyContinue)) { break }; Start-Sleep 1 }
             $out = wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh screen $version
             $out
             $url = ($out | Select-String '^screen (.*)').Matches[0].Groups[1].Value
@@ -68,7 +71,10 @@ jobs:
               $opened = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match [regex]::Escape($url) -and $_.Name -notmatch 'wsl|pwsh|powershell|bash|rundll32' } | Select-Object -First 1
               if ($opened) { break }; Start-Sleep 1
             }
-            if ($opened) { "OK    the screen opened in $($opened.Name), with its whole address" } else { "NG    the screen did not open in a browser on Windows"; $ng++ }
+            if ($opened) { "OK    the screen opened in $($opened.Name), with its whole address" } else {
+              "NG    the screen did not open in a browser on Windows"; $ng++
+              Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedge|rundll32' } | ForEach-Object { "      $($_.Name)  $($_.CommandLine)" }
+            }
           }
           if ($ng) { exit 1 }
 
