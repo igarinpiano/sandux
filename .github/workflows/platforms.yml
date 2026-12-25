@@ -81,7 +81,7 @@ jobs:
 
   mac-docker:
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 90       # building the image alone has taken 25 to 34
     env:
       SANDUX_BACKEND: docker
       GH_TOKEN: ${{ github.token }}
