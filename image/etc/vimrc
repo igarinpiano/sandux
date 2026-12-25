@@ -1,0 +1,5 @@
+" The usual settings, but without the mouse: Vim would take it for itself, and text dragged in it could not be copied out
+" of the box's screen (that is up to tmux)
+source $VIMRUNTIME/defaults.vim
+let g:skip_defaults_vim = 1
+set mouse=
