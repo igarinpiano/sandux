@@ -5,7 +5,7 @@ name: platforms
 on:
   workflow_dispatch:
   pull_request:
-    paths: ["bin/sandux", "install.sh", "image/sandux/entrypoint", "image/sandux/firewall", "image/sandux/nettest",
+    paths: ["bin/sandux", "cli/**", "install.sh", "image/sandux/entrypoint", "image/sandux/firewall", "image/sandux/nettest",
             "tests/basic.sh", "tests/wsl.sh", ".github/workflows/platforms.yml"]
 
 permissions:
@@ -18,7 +18,7 @@ env:
 jobs:
   wsl:
     runs-on: windows-2025
-    timeout-minutes: 50
+    timeout-minutes: 60
     env:
       WSLENV: REPO:SHA      # lets these two through into WSL
       WSL_UTF8: 1
@@ -29,7 +29,8 @@ jobs:
       - name: Ubuntu in WSL
         run: |
           wsl --version
-          wsl --install -d Ubuntu-24.04 --no-launch
+          # The list of what can be installed comes from a server that is briefly unavailable at times
+          foreach ($i in 1..5) { wsl --install -d Ubuntu-24.04 --no-launch; if (-not $LASTEXITCODE) { break }; Start-Sleep 20 }
           if ($LASTEXITCODE) { exit 1 }
           # WSL stops when nothing runs in it, and Docker with it
           Start-Process -WindowStyle Hidden wsl -ArgumentList '-d','Ubuntu-24.04','-u','root','--','sleep','infinity'
@@ -44,30 +45,43 @@ jobs:
         run: wsl -d Ubuntu-24.04 -u root -- bash /src/tests/wsl.sh setup
       - name: tests
         run: wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh test
+      # The Rust version (cli/), which is to replace bin/sandux
+      - name: tests of the Rust version
+        run: wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh rust
       - name: from Windows
         run: |
-          $out = wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh screen
-          $out
-          $url = ($out | Select-String '^screen (.*)').Matches[0].Groups[1].Value
-          $blocked = ($out | Select-String '^blocked (.*)').Matches[0].Groups[1].Value
           $ng = 0
-          $page = Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 $url
-          if ($page.Content -match 'noVNC') { "OK    the screen can be reached from Windows ($($page.StatusCode))" } else { "NG    another page answers"; $ng++ }
-          $mine = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127|169\.254)\.' } | ForEach-Object IPAddress
-          foreach ($a in $mine) {
-            if (" $blocked " -match " $([regex]::Escape($a))/") { "OK    the box is kept from Windows at $a" } else { "NG    the box is not kept from Windows at $a"; $ng++ }
+          foreach ($version in '', 'rust') {
+            "### $(if ($version) { 'The Rust version' } else { 'bin/sandux' })"
+            # A browser that is already running takes the address over, and then no process shows it. So close the one from before
+            Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            foreach ($i in 1..10) { if (-not (Get-Process msedge -ErrorAction SilentlyContinue)) { break }; Start-Sleep 1 }
+            $out = wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh screen $version
+            $out
+            $url = ($out | Select-String '^screen (.*)').Matches[0].Groups[1].Value
+            $blocked = ($out | Select-String '^blocked (.*)').Matches[0].Groups[1].Value
+            $page = Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 $url
+            if ($page.Content -match 'noVNC') { "OK    the screen can be reached from Windows ($($page.StatusCode))" } else { "NG    another page answers"; $ng++ }
+            $mine = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127|169\.254)\.' } | ForEach-Object IPAddress
+            foreach ($a in $mine) {
+              if (" $blocked " -match " $([regex]::Escape($a))/") { "OK    the box is kept from Windows at $a" } else { "NG    the box is not kept from Windows at $a"; $ng++ }
+            }
+            # (The address is a different one every time)
+            $opened = $null
+            foreach ($i in 1..20) {
+              $opened = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match [regex]::Escape($url) -and $_.Name -notmatch 'wsl|pwsh|powershell|bash|rundll32' } | Select-Object -First 1
+              if ($opened) { break }; Start-Sleep 1
+            }
+            if ($opened) { "OK    the screen opened in $($opened.Name), with its whole address" } else {
+              "NG    the screen did not open in a browser on Windows"; $ng++
+              Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedge|rundll32' } | ForEach-Object { "      $($_.Name)  $($_.CommandLine)" }
+            }
           }
-          $opened = $null
-          foreach ($i in 1..20) {
-            $opened = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'vnc\.html\?autoconnect=1&resize=scale' -and $_.Name -notmatch 'wsl|pwsh|powershell|bash|rundll32' } | Select-Object -First 1
-            if ($opened) { break }; Start-Sleep 1
-          }
-          if ($opened) { "OK    the screen opened in $($opened.Name), with its whole address" } else { "NG    the screen did not open in a browser on Windows"; $ng++ }
           if ($ng) { exit 1 }
 
   mac-docker:
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 90       # building the image alone has taken 25 to 34
     env:
       SANDUX_BACKEND: docker
       GH_TOKEN: ${{ github.token }}
@@ -99,3 +113,9 @@ jobs:
         run: bin/sandux build
       - name: tests
         run: /bin/bash tests/basic.sh
+      # The Rust version (cli/), which is to replace bin/sandux
+      - name: tests of the Rust version
+        if: always()
+        run: |
+          (cd cli && cargo build --release --locked)
+          SANDUX_BIN="$PWD/cli/target/release/sandux" /bin/bash tests/basic.sh

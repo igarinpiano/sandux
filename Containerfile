@@ -48,12 +48,12 @@ RUN apt-get update \
 
 # GitHub CLI, from GitHub's own package archive (Debian's is old). The package comes without its license, so add that
 RUN mkdir -p -m 755 /etc/apt/keyrings \
- && curl -fsSL -o /etc/apt/keyrings/githubcli.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+ && curl -fsSL --retry 5 -o /etc/apt/keyrings/githubcli.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg \
  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" \
       > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update && apt-get install -y --no-install-recommends gh && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /usr/local/share/doc/gh \
- && curl -fsSL -o /usr/local/share/doc/gh/LICENSE \
+ && curl -fsSL --retry 5 -o /usr/local/share/doc/gh/LICENSE \
       "https://raw.githubusercontent.com/cli/cli/v$(dpkg-query -W -f '${Version}' gh)/LICENSE"
 
 # Node.js and npm (node needs libatomic1)

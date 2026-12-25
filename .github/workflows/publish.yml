@@ -7,7 +7,7 @@ name: publish
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md', 'docs/**', 'LICENSE', 'NOTICE']
+    paths-ignore: ['**.md', 'docs/**', 'cli/**', 'LICENSE', 'NOTICE']
   schedule:
     # Mondays at 3:23 (Japan time). Updates Chromium, Claude Code and so on, even if the code did not change
     - cron: '23 18 * * 0'

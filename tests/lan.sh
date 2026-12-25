@@ -8,7 +8,7 @@
 # Prints the results as "OK/NG/SKIP ..." lines. Exits with 1 if there is any NG
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-S="$here/bin/sandux"
+S="${SANDUX_BIN:-$here/bin/sandux}"   # SANDUX_BIN: to try the Rust version (its full path)
 export SANDUX_NO_OPEN=1 SANDUX_BACKEND=docker
 XDG_STATE_HOME=$(mktemp -d); export XDG_STATE_HOME
 fails=0

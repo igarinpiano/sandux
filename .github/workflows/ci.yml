@@ -170,6 +170,98 @@ jobs:
             done
           fi
 
+  # The Rust version (cli/), which is to replace bin/sandux. The same tests, with it in place of bin/sandux
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # This repository uses SHA-256, so actions/checkout does not work. Check it out by hand
+      - name: checkout
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          git init -q --object-format=sha256 .
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
+          git checkout -q FETCH_HEAD
+      - name: format and lint
+        working-directory: cli
+        run: cargo --version && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
+      - name: unit tests
+        working-directory: cli
+        run: cargo test --locked
+      - name: lint for macOS and Windows
+        working-directory: cli
+        run: |
+          for t in aarch64-apple-darwin x86_64-pc-windows-gnu; do
+            rustup target add "$t" && cargo clippy --locked --all-targets --target "$t" -- -D warnings
+          done
+      - name: tests without boxes
+        run: |
+          (cd cli && cargo build --release --locked)
+          export SANDUX_BIN="$PWD/cli/target/release/sandux"
+          tests/diff.sh && tests/faults.sh && tests/cp.sh && tests/install.sh
+
+  rust-boxes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [docker, podman]
+    env:
+      SANDUX_BACKEND: ${{ matrix.backend }}
+    steps:
+      # This repository uses SHA-256, so actions/checkout does not work. Check it out by hand
+      - name: checkout
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          git init -q --object-format=sha256 .
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
+          git checkout -q FETCH_HEAD
+      - name: build
+        run: |
+          (cd cli && cargo build --release --locked)
+          echo "SANDUX_BIN=$PWD/cli/target/release/sandux" >> "$GITHUB_ENV"
+          cli/target/release/sandux build
+      - name: smoke test
+        run: |
+          set -o pipefail
+          tests/smoke.sh 2>&1 | tee rust-${{ matrix.backend }}-smoke.log
+      - name: network test (test-net)
+        if: always()
+        run: |
+          set -o pipefail
+          SANDUX_NO_OPEN=1 "$SANDUX_BIN" test-net 2>&1 | tee rust-${{ matrix.backend }}-nettest.log
+      # This really deletes boxes and images, so run it after all the other tests
+      - name: install and uninstall test
+        if: always()
+        run: |
+          set -o pipefail
+          tests/install.sh --uninstall 2>&1 | tee rust-${{ matrix.backend }}-install.log
+      - name: summary
+        if: always()
+        run: |
+          for f in *.log; do
+            [ -f "$f" ] || continue
+            grep -E '^(NG|SKIP) ' "$f" | while read -r line; do echo "::warning title=$f::$line"; done
+            n_ok=$(grep -c '^OK ' "$f" || true); n_ng=$(grep -c '^NG ' "$f" || true)
+            echo "::notice title=$f::OK $n_ok / NG $n_ng"
+          done
+          # On failure, show the last lines of the log as annotations too
+          if [ "${{ job.status }}" != success ]; then
+            for f in *.log; do
+              [ -f "$f" ] || continue
+              grep -v -e '^OK ' -e '^\s*$' "$f" | tail -4 | while read -r line; do echo "::error title=$f (tail)::$line"; done
+            done
+          fi
+
   # arm64 (for Apple silicon Macs and arm VPSes). The same tests as on x86_64, on real arm64
   arm64:
     runs-on: ubuntu-24.04-arm

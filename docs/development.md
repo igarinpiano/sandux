@@ -27,7 +27,37 @@ sandux test-net                             # 通信の遮断
 
 `tests/install.sh --uninstall`、`tests/lan.sh`、`tests/mac/run.sh` は、箱やイメージを消したり、ネットワークの設定やクリップボードを書き換えたりします。先頭の説明を読んでから使ってください。
 
+`SANDUX_BIN` に実行ファイルのフルパスを入れると、同じ試験を [Rust 版](#rust-版)で動かせます。
+
 PR を出すと、CI が Docker（x86_64 / arm64）、Podman、Mac で同じことを確かめます。
+
+## Rust 版
+
+`bin/sandux`（bash）を置き換える実行ファイルを [`cli/`](../cli) で作っています。**いま入るのは、まだ bash 版です。**コマンド、表示、終了コード、環境変数、記録の置き場所は同じで、同じ箱をどちらの版でも扱えます。
+
+```sh
+cd cli
+cargo test && cargo clippy --all-targets          # Rust 1.89 以降
+cargo build --release                             # target/release/sandux（image/ などを変えたときも、もう一度）
+cd .. && SANDUX_BIN="$PWD/cli/target/release/sandux" tests/diff.sh
+```
+
+- 箱の材料（`Containerfile`、`image/`、`seccomp/`）は実行ファイルの中に入れてあり、使うときに `~/.local/state/sandux/files-…/` へ広げます。配るのは実行ファイル1つで済みます
+- 箱から来るもの（`cp`、差分、ログ）は、AI が好きに書き換えられます。大きさと時間に上限を付け、端末に出す前に `clean` を通し、`tar` は外のコマンドに任せず自分で広げます
+- `curl` や手元の `tar` は使いません（`sandux update` だけは `install.sh` を動かすので `curl` と bash が要ります）。`git` は `run` / `diff` / `apply` で使います
+- `bin/sandux` を直すときは、`cli/` も同じように直してください。切り替えたら `bin/sandux` は消します
+
+| ファイル | 中身 |
+| --- | --- |
+| `main.rs` / `usage.txt` | コマンドの振り分け、使い方 |
+| `sys.rs` | 表示、Ctrl-C、ほかのプログラムの実行（時間と量の上限）、`clean` |
+| `engine.rs` | Apple container / Docker / Podman の違い |
+| `boxes.rs` | 箱の起動・再開・停止・削除、イメージ、ネットワークが変わったときの更新 |
+| `net.rs` | 塞ぐアドレス（この機械のもの。WSL では Windows のものも） |
+| `access.rs` | `allow` / `blocked` / `test-net` |
+| `copy.rs` | `cp`、箱から来た tar を広げる |
+| `run.rs` / `review.rs` | `run` と記録 / `diff` と `apply`、警告 |
+| `install.rs` | `version` / `update` / `uninstall` |
 
 ## 中身
 
@@ -48,7 +78,8 @@ Docker / Podman では、Chromium のサンドボックス（ユーザー名前�
 ```
 Containerfile              イメージ（Claude Code 以外）
 Containerfile.claude       その上に Claude Code を入れて仕上げる（手元だけで使う）
-bin/sandux                 起動用スクリプト（のちに Rust 製 CLI に置き換える予定）
+bin/sandux                 起動用スクリプト（のちに cli/ に置き換える）
+cli/                       Rust 版（作っているところ）
 install.sh                 入れる・新しくする（消すのは sandux uninstall）
 seccomp/chromium.json      Docker / Podman で使う seccomp プロファイル（Docker の既定を元にしたもの）
 image/sandux/entrypoint    箱の最初のプロセス（ファイアウォール → プロキシ → 権限を捨てる）
@@ -75,6 +106,7 @@ tests/basic.sh             どの環境でも動く、基本の動作確認（�
 tests/wsl.sh               GitHub の Windows 機の WSL で、ほかの試験を動かす
 tests/install.sh           入れる・新しくする・消すの確認（使い捨てのホームで試す）
 tests/diff.sh              diff / apply の確認（箱なしで動く）
+tests/page.py              箱なしの試験で、箱の画面のページの代わりをする
 tests/cp.sh                cp の確認（細工したものを箱が返す場面も。箱なしで動く）
 tests/faults.sh            Docker が一瞬答えない、同じ名前で同時に起動する、などの確認（箱なしで動く）
 tests/proxy.py             許可リスト付きプロキシの確認（箱なしで動く）
@@ -95,11 +127,12 @@ tests/lan.sh               グローバルアドレスを持つ家庭内LANの�
 | 何を | どうやって |
 | --- | --- |
 | Chromium などの Debian のパッケージ、Node.js、Claude Code、Playwright CLI、mise、GitHub CLI | 固定せず、毎週の自動ビルドがそのたびに新しくする。試験に通らなければ配らない |
-| 土台の Debian、試験で使う Playwright、GitHub Actions | 固定していて、[Dependabot](../.github/dependabot.yml) が毎週 PR で知らせる。CI に通ったものをマージする |
+| 土台の Debian、試験で使う Playwright、Rust 版が使う部品（crate）、GitHub Actions | 固定していて、[Dependabot](../.github/dependabot.yml) が毎週 PR で知らせる。CI に通ったものをマージする |
 
 Dependabot は、`FROM` に直に書いた版だけを読みます。`ARG` で渡す形にすると見つけられません。
 
 ## これから
 
-- Rust 製の実行ファイルへの置き換え（入れ方とコマンドは変えない）
+- `install.sh` が入れるものを [Rust 版](#rust-版)に切り替える（入れ方とコマンドは変えない）
+- Windows の PowerShell から使えるようにする（WSL を開かずに。Windows 標準の `wslc` を使う）
 - ディスク・通信量・ログ容量の上限

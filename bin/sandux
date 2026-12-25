@@ -19,7 +19,10 @@ STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sandux"
 PREFIX="sandux-"
 
 die()  { echo "sandux: $*" >&2; exit 1; }
-info() { echo "sandux: $*" >&2 || true; }
+info() { echo "sandux: $*" >&2 || forget_unwritten; }
+# What the bash of macOS could not write (the terminal is gone) it keeps, and puts into whatever it writes next: a record,
+# or the value of a $( ). Let that be /dev/null
+forget_unwritten() { echo > /dev/null; }
 # If whatever reads our output ends first (stopped with Ctrl-C while piped to tee, or | head), do not die there:
 # carry on and clean up. Dying would leave a box running with an API key in it
 trap 'exec >/dev/null 2>&1' PIPE
@@ -1061,9 +1064,14 @@ make_base_tar() {  # make_base_tar TOP COMMIT OUTPUT
 # Leave no box holding a key, and no copy of the code, if a run is stopped halfway
 RUN_KEEP="" RUN_DIR=""
 cleanup_run() {
+  forget_unwritten
   rm -f "$RUN_DIR/base.tar"
   [ "$(cat "$RUN_DIR/status" 2>/dev/null)" != starting ] || echo not-started > "$RUN_DIR/status"
-  [ -n "${LAST_BOX:-}" ] && ctr_exists "$LAST_BOX" || return 0
+  [ -n "${LAST_BOX:-}" ] || return 0
+  if ! ctr_exists "$LAST_BOX"; then      # stopped before it was made; only its password and so on are there
+    ! backend_up || rm -rf "$(state "$LAST_BOX")"
+    return 0
+  fi
   if [ -n "$RUN_KEEP" ]; then info "keeping $LAST_BOX (sandux stop $LAST_BOX when done)"; return 0; fi
   info "removing $LAST_BOX"
   remove_box "$LAST_BOX" || true

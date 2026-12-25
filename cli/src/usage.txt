@@ -1,0 +1,53 @@
+sandux - isolated Linux boxes for AI agents
+
+  sandux pull [TAG]                fetch the image from the automated build (default: latest; TAG goes back to an older one)
+  sandux build [--pull]            build the image here (--pull: fetch the base and the tools afresh)
+  sandux [start] [options]         start a box (default: disposable, dev mode)
+      --name NAME                  a named box (kept when stopped; carries on next time)
+      --mode dev|research          dev = only allowlisted hosts / research = any public website
+      --allow HOST[,HOST...]       add to the dev mode allowlist (.example.com includes subdomains)
+      --ipv6                       let the box go out over IPv6 (blocked by default; for networks without IPv4)
+      --cpus N  --memory SIZE      limits (default: 4 / 6G)
+  sandux view [BOX]                print the screen's (noVNC) URL and password, and open it in the browser
+  sandux shell [BOX]               enter the box's terminal (tmux)
+  sandux logs [BOX]                startup log
+  sandux allow [BOX] HOST...       allow more hosts in a running box (dev mode), at once
+      --remove                     take them back
+  sandux blocked [BOX]             list the hosts that a box tried and may not reach
+  sandux cp FILE... BOX:[PATH]     copy files or folders into a box (paths there start from /work)
+  sandux cp BOX:PATH... FOLDER     copy files or folders out of a box (:PATH if only one is running)
+      --force                      replace what is already there (but never a folder on this machine)
+  sandux stop [BOX]                stop (a disposable box is deleted)
+  sandux reset NAME                delete a named box, to start afresh
+  sandux list                      list the boxes
+  sandux run [options] "TASK"
+                                   copy the committed state of your working folder into a new box, let Claude Code
+                                   work there, and take back only the diff (the box is deleted at the end)
+      --mode dev|research          default: dev
+      --allow HOST[,HOST...]  --ipv6
+                                   same as for start
+      --timeout MIN                time limit in minutes (default: 60). The whole box is stopped when it is reached
+      --budget USD                 cost limit (default: 5). 0 for no limit
+      --permission-mode MODE       Claude Code's permission mode (default: auto)
+      --command 'CMD'              run a shell command instead of Claude Code (for testing)
+      --repo DIR                   the working folder (default: the git repository you are in)
+      --keep                       do not delete the box at the end (to look at it on the screen)
+  sandux runs                      list the runs so far
+  sandux runs rm RUN...            delete the records of these runs
+  sandux diff [RUN]                show what Claude said, what a run changed and what to look out for
+                                   (default: the latest run of the repository you are in)
+  sandux apply [RUN]               apply the diff to your working folder (asks first; runs and builds nothing)
+  sandux test-net [--lan ADDR:PORT]...
+                                   test for real that traffic is blocked (listens on this machine and tries to reach it)
+
+  sandux version                   print the version
+  sandux update                    update sandux and the box image (when installed with install.sh)
+  sandux uninstall                 delete all boxes, images, received diffs and sandux itself (lists them and asks first)
+      --dry-run                    only list what would be deleted
+      --yes                        delete without asking
+
+  Without BOX, the running box is used if there is only one.
+  If ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN (create one with: claude setup-token) is set,
+  only that value is passed to the box (use a dedicated, short-lived one).
+  The backend is chosen automatically (Apple container on macOS, then docker, then podman).
+  Choose one yourself with SANDUX_BACKEND=apple|docker|podman.
