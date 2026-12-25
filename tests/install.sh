@@ -19,6 +19,11 @@ ok() { echo "OK    $*"; }
 ng() { echo "NG    $*"; fails=$((fails + 1)); }
 check() { local n="$1"; shift; if "$@"; then ok "$n"; else ng "$n"; fi; }
 has() { case "$1" in *"$2"*) ;; *) return 1 ;; esac; }
+if [ -n "${SANDUX_BIN:-}" ]; then     # to try the Rust version (its full path): a clone that has it in place of bin/sandux
+  git -c safe.directory='*' clone -q "$here" "$w/tree" 2>/dev/null; here="$w/tree"; cp "$SANDUX_BIN" "$here/bin/sandux"
+  git -C "$here" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qam "the Rust version"
+fi
+sx() { local f="$1"; shift; if [ -n "${SANDUX_BIN:-}" ]; then "$f" "$@"; else "$B" "$f" "$@"; fi; }
 commit="$(git -c safe.directory='*' -C "$here" rev-parse --short=7 HEAD)"
 leftovers() { find "$HOME/.local/share" -name '.sandux-install.*' | grep -c . || true; }
 
@@ -26,7 +31,7 @@ echo "### Install from a clone"
 out="$("$B" "$here/install.sh" 2>&1)" || ng "cannot install: $out"
 v="$("$BIN" version 2>&1)"
 check "the installed sandux works and knows its version ($v)" has "$v" "sandux $commit"
-check "help works without anything to run boxes" has "$(PATH=/usr/bin:/bin "$B" "$BIN" help 2>&1)" "sandux uninstall"
+check "help works without anything to run boxes" has "$(PATH=/usr/bin:/bin sx "$BIN" help 2>&1)" "sandux uninstall"
 check "if it is not on the PATH, it says how to add it" has "$out" 'export PATH="$HOME/.local/bin:$PATH"'
 check "it writes only to .local in the home folder" test "$(ls -A "$HOME")" = .local
 check "what is not needed (tests, .git) is not installed" test ! -e "$APP/tests" -a ! -e "$APP/.git"
@@ -68,7 +73,7 @@ check "if only part of it arrives, it does nothing" test ! -e "$APP" -a ! -e "$B
 
 echo "### sandux update (what runs the boxes is faked; only looks at how it is called)"
 printf '#!/bin/sh\necho "$*" >> "%s"\n' "$w/docker.log" > "$w/fake/docker"; chmod +x "$w/fake/docker"
-up() { : > "$w/docker.log"; PATH="$w/fake:$PATH" SANDUX_BACKEND=docker "$B" "$BIN" update; }
+up() { : > "$w/docker.log"; PATH="$w/fake:$PATH" SANDUX_BACKEND=docker sx "$BIN" update; }
 g() { git -c safe.directory='*' -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false "$@"; }
 # Installed from a clone: when the original repository moves on, the clone is updated too
 # (CI checks out without a branch, so make main)
@@ -105,7 +110,7 @@ echo 0000000 > "$APP/VERSION"; touch "$w/fail"
 out="$(up 2>&1)" && ng "claims success although the download failed"
 check "if the download fails, update keeps the old version" test "$("$BIN" version)" = "sandux 0000000" -a ! -s "$w/docker.log"
 rm "$w/fail"
-out="$(PATH="$w/fake:$PATH" SANDUX_BACKEND=docker "$B" "$here/bin/sandux" update 2>&1)" && ng "update goes on although it is not installed"
+out="$(PATH="$w/fake:$PATH" SANDUX_BACKEND=docker sx "$here/bin/sandux" update 2>&1)" && ng "update goes on although it is not installed"
 check "when used without installing, it says how to update" has "$out" "git pull"
 rm -rf "$APP" "$BIN"
 
@@ -121,7 +126,7 @@ case "\$1 \$2" in
 esac
 F
 chmod +x "$w/apple/container"
-apple() { : > "$w/container.log"; PATH="$w/apple:$PATH" SANDUX_BACKEND=apple "$B" "$here/bin/sandux" "$@" 2>&1; }
+apple() { : > "$w/container.log"; PATH="$w/apple:$PATH" SANDUX_BACKEND=apple sx "$here/bin/sandux" "$@" 2>&1; }
 fetched() { grep -q '^image pull\|^build\|^run' "$w/container.log"; }
 touch "$w/stopped"
 for c in pull build start; do

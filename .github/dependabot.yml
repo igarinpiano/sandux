@@ -18,6 +18,12 @@ updates:
     schedule: { interval: weekly, day: monday, time: "08:17", timezone: Asia/Tokyo }
     cooldown: { default-days: 3 }
 
+  # What the Rust version (cli/) is built from
+  - package-ecosystem: cargo
+    directory: /cli
+    schedule: { interval: weekly, day: monday, time: "08:17", timezone: Asia/Tokyo }
+    cooldown: { default-days: 3 }
+
   # GitHub Actions. None from outside are used at the moment, so this has nothing to do; it is here for when one is added
   - package-ecosystem: github-actions
     directory: /

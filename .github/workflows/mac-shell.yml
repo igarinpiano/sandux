@@ -4,7 +4,7 @@ name: mac-shell
 on:
   workflow_dispatch:
   pull_request:
-    paths: ["install.sh", "bin/sandux", "tests/install.sh", "tests/diff.sh", "tests/faults.sh", "tests/cp.sh", ".github/workflows/mac-shell.yml"]
+    paths: ["install.sh", "bin/sandux", "cli/**", "tests/install.sh", "tests/diff.sh", "tests/faults.sh", "tests/cp.sh", ".github/workflows/mac-shell.yml"]
 
 permissions:
   contents: read
@@ -12,7 +12,7 @@ permissions:
 jobs:
   mac-shell:
     runs-on: macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: checkout
         env:
@@ -35,3 +35,10 @@ jobs:
       - name: test of copying files
         if: always()
         run: SANDUX_TEST_BASH=/bin/bash /bin/bash tests/cp.sh
+      # The Rust version (cli/), which is to replace bin/sandux
+      - name: Rust version
+        if: always()
+        run: |
+          (cd cli && cargo test --locked && cargo build --release --locked)
+          export SANDUX_BIN="$PWD/cli/target/release/sandux"
+          bad=0; for t in diff faults cp install; do /bin/bash "tests/$t.sh" || bad=1; done; exit $bad

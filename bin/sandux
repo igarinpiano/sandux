@@ -1063,7 +1063,11 @@ RUN_KEEP="" RUN_DIR=""
 cleanup_run() {
   rm -f "$RUN_DIR/base.tar"
   [ "$(cat "$RUN_DIR/status" 2>/dev/null)" != starting ] || echo not-started > "$RUN_DIR/status"
-  [ -n "${LAST_BOX:-}" ] && ctr_exists "$LAST_BOX" || return 0
+  [ -n "${LAST_BOX:-}" ] || return 0
+  if ! ctr_exists "$LAST_BOX"; then      # stopped before it was made; only its password and so on are there
+    ! backend_up || rm -rf "$(state "$LAST_BOX")"
+    return 0
+  fi
   if [ -n "$RUN_KEEP" ]; then info "keeping $LAST_BOX (sandux stop $LAST_BOX when done)"; return 0; fi
   info "removing $LAST_BOX"
   remove_box "$LAST_BOX" || true

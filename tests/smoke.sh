@@ -7,7 +7,7 @@ set -uo pipefail
 # so on) fails, and with pipefail that would count as "not found"
 has() { local text; text=$(cat); grep -q "$@" <<< "$text"; }
 here="$(cd "$(dirname "$0")/.." && pwd)"
-S="$here/bin/sandux"
+S="${SANDUX_BIN:-$here/bin/sandux}"   # SANDUX_BIN: to try the Rust version (its full path)
 export SANDUX_NO_OPEN=1 SANDUX_BACKEND="${SANDUX_BACKEND:-docker}"
 CLI="$SANDUX_BACKEND"   # docker / podman
 fails=0

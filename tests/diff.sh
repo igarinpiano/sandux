@@ -4,7 +4,7 @@
 # Prints the results as "OK/NG ..." lines. Exits with 1 if there is any NG
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-S="$here/bin/sandux"
+S="${SANDUX_BIN:-$here/bin/sandux}"   # SANDUX_BIN: to try the Rust version (its full path)
 export SANDUX_BACKEND="${SANDUX_BACKEND:-docker}"   # never called, but set so that this runs on a machine without any
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 # (pwd -P: git goes by the real folder, and on macOS the usual temporary one is reached through a link)
@@ -123,10 +123,23 @@ grep -q "$(printf '\033')" "$repo/a.txt" && ok "apply: the contents arrive uncha
 echo "### Line endings"
 repo="$t/crlf"; git init -q "$repo"; printf 'one\r\ntwo\r\n' > "$repo/win.txt"; gc add .; gc commit -qm 1
 printf '* text=auto\n*.bat eol=crlf\n' > "$repo/.gitattributes"; printf 'a\nb\n' > "$repo/x.bat"; gc add .; gc commit -qm 2 2>/dev/null
-mkdir "$t/work" "$t/home"; head=$(git -C "$repo" rev-parse HEAD)
+mkdir "$t/work" "$t/home"
 for f in prepare export; do sed "s#/work#$t/work#g" "$here/image/sandux/$f" > "$t/$f"; done
-sed -n '/^make_base_tar() {/,/^}/p' "$S" > "$t/make_base_tar.sh"
-( . "$t/make_base_tar.sh"; make_base_tar "$repo" "$head" "$t/base.tar" )
+# A made-up docker takes what sandux run passes to a box, and then fails
+mkdir "$t/bin"; export T="$t"; cp "$here/tests/page.py" "$t/"; cat > "$t/bin/docker" <<'D'
+#!/bin/bash
+case "$1" in
+  run) touch "$T/up"; python3 "$T/page.py" "$(printf '%s\n' "$*" | sed 's/.*127\.0\.0\.1:\([0-9]*\):6080.*/\1/')" >/dev/null 2>&1 & ;;
+  rm) rm -f "$T/up"; pkill -f "$T/page.py" ;;
+  container) [ -e "$T/up" ]; exit ;;
+  inspect) [ ! -e "$T/up" ] || echo true ;;
+  exec) case "$*" in *prepare*) cat > "$T/base.tar"; exit 1 ;; esac ;;
+esac
+exit 0
+D
+chmod +x "$t/bin/docker"
+SANDUX_BACKEND=docker SANDUX_NO_OPEN=1 PATH="$t/bin:$PATH" "$S" run --repo "$repo" --command x > "$t/run-out" 2>&1
+[ -s "$t/base.tar" ] || { ng "run passes nothing to the box"; tail -5 "$t/run-out"; }
 box_commit=$(HOME="$t/home" bash "$t/prepare" sha1 < "$t/base.tar" 2>/dev/null)
 printf 'one\r\nTWO\r\n' > "$t/work/win.txt"; printf 'a\nB\n' > "$t/work/x.bat"; mkdir "$t/work/out"; echo x > "$t/work/out/y"; echo /out > "$t/work/.gitignore"
 # Settings that someone in the box changed must have no effect
