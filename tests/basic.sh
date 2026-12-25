@@ -14,7 +14,7 @@ t="$(cd "$(mktemp -d)" && pwd -P)"
 fails=0
 ok() { echo "OK    $*"; }
 ng() { echo "NG    $*"; fails=$((fails + 1)); }
-check() { local n="$1"; shift; if "$@"; then ok "$n"; else ng "$n"; tail -5 "$t/out" 2>/dev/null | sed 's/^/      /'; fi; }
+check() { local n="$1"; shift; if "$@"; then ok "$n"; else ng "$n"; tail -14 "$t/out" 2>/dev/null | sed 's/^/      /'; fi; }
 # What sandux itself would use
 case "${SANDUX_BACKEND:-}" in
   ?*) backend="$SANDUX_BACKEND" ;;
@@ -35,7 +35,10 @@ check "its screen answers at $url" test -n "$(curl -fsS --noproxy '*' --max-time
 check "list shows it as running" test -n "$("$S" list | grep "^$box .*running")"
 check "it is this kind of processor's ($(ex uname -m))" test "$(ex uname -m | sed 's/aarch64/arm64/')" = "$(uname -m | sed 's/aarch64/arm64/')"
 check "the time zone is this machine's" test "$(ex date +%z)" = "$(date +%z)"
-ex timeout 60 playwright-cli open https://github.com/ > "$t/out" 2>&1; check "its browser opens a page" grep -q 'Page Title' "$t/out"
+since=$SECONDS      # the first time can take minutes on a slow machine
+ex timeout 240 playwright-cli open https://github.com/ > "$t/out" 2>&1; echo "exit code $?" >> "$t/out"
+grep -q 'Page Title' "$t/out" || { ex ps -eo etimes,time,args | grep -i 'chrom\|playwright' | cut -c1-150 | head -8; ex tail -3 /var/log/sandux/proxy.log; } >> "$t/out" 2>&1
+check "its browser opens a page ($((SECONDS - since)) s)" grep -q 'Page Title' "$t/out"
 if script --version >/dev/null 2>&1; then pty() { script -qec "$1" /dev/null; }; else pty() { script -q /dev/null /bin/sh -c "$1"; }; fi     # Linux / macOS
 (sleep 6; ex tmux detach-client -s main >/dev/null 2>&1) & pty "'$S' shell '$name'" </dev/null > "$t/shell" 2>&1; wait
 check "shell shows the terminal" test -n "$(LC_ALL=C grep 'sandux box' "$t/shell")"
