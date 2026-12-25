@@ -177,11 +177,37 @@ sandux build --pull     # 土台も道具も、新しく取り直して作る
 
 ## 箱を動かすものを選ぶ
 
-| | Mac | Linux |
-| --- | --- | --- |
-| 使うもの | Apple container | Docker か Podman |
+| | 使うもの |
+| --- | --- |
+| Mac（Apple シリコン、macOS 26 以降） | Apple container。入っていなければ Docker か Podman |
+| そのほかの Mac | Docker（Docker Desktop、OrbStack、Colima）か Podman |
+| Linux、Windows の WSL 2 | Docker か Podman |
 
 自動で選びます。決めたいときは `SANDUX_BACKEND=apple`、`docker`、`podman` のどれかを設定してください。
+
+Mac の Docker は、専用の仮想マシンの中で動きます。箱が使える CPU とメモリは、その仮想マシンの大きさまでです。Colima の既定（CPU 2、メモリ 2GB）では足りないので、`colima start --cpu 4 --memory 6` のように増やしてください。
+
+## Windows（WSL）で動かす
+
+PowerShell で Ubuntu を入れ、開きます。
+
+```powershell
+wsl --install -d Ubuntu-24.04
+```
+
+あとはすべて Ubuntu の中で行います。Docker を入れて、自分で使えるようにします。
+
+```sh
+sudo apt update && sudo apt install -y docker.io docker-buildx
+sudo usermod -aG docker "$USER"      # このあと、PowerShell で wsl --shutdown を実行して、開き直す
+curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
+```
+
+- 画面は Windows のブラウザで開きます。コピーと貼り付けは `Ctrl+Shift+C` / `Ctrl+Shift+V` です
+- Ubuntu の窓を全部閉じると、WSL がしばらくして止まり、箱も一緒に止まります。長い作業の間は、窓を1つ開いておいてください
+- コードは Ubuntu の中（`~/src` など）に置くほうが、`/mnt/c` より速く、改行の違いにも悩まされません
+- 箱からは、Windows 本体と家庭内 LAN にも届きません
+- PowerShell から直接使う形には、まだ対応していません
 
 ## サーバー（VPS）で動かす
 

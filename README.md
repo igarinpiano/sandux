@@ -22,16 +22,18 @@
 
 | 環境 | 必要なもの |
 | --- | --- |
-| Mac | Apple シリコンの Mac、macOS 26 以降、[Apple container](https://github.com/apple/container) |
+| Mac（Apple シリコン、macOS 26 以降） | [Apple container](https://github.com/apple/container)。Docker でも動きます |
+| そのほかの Mac（Intel、または macOS 15 以前） | Docker Desktop、OrbStack、Colima のどれか。メモリを 4GB 以上割り当ててください |
+| Windows | [WSL 2](https://learn.microsoft.com/ja-jp/windows/wsl/install) の Ubuntu と、その中の Docker |
 | Linux | x86_64 か arm64、Docker か Podman（Podman は root なしでも動きます） |
 | 空き容量 | ダウンロードは約 800MB、イメージは約 2.7GB。作業用に、さらに数 GB の余裕を見てください |
 | Claude Code を使うとき | Claude のアカウントか、Anthropic の API キー |
 
-Windows では、WSL2 の Ubuntu の中で Linux と同じように動く想定ですが、まだ確かめていません。
+Windows では、以下のコマンドをすべて Ubuntu の中で実行します。画面は Windows のブラウザで開きます。くわしくは[使い方](docs/usage.md#windowswsl-で動かす)へ。
 
 ## はじめる
 
-**1. 箱を動かすものを入れます。** Mac では、[Apple container の配布ページ](https://github.com/apple/container/releases/latest)から`installer-signed.pkg` で終わるファイルを入れ、`container system start` を実行します。箱を動かすカーネル（約 700MB）を入れるか `[Y/n]` で聞かれたら、そのまま `Enter` を押してください。Linux では Docker か Podman を入れます。
+**1. 箱を動かすものを入れます。** Mac では、[Apple container の配布ページ](https://github.com/apple/container/releases/latest)から`installer-signed.pkg` で終わるファイルを入れ、`container system start` を実行します。箱を動かすカーネル（約 700MB）を入れるか `[Y/n]` で聞かれたら、そのまま `Enter` を押してください。そのほかの環境では、上の表の Docker か Podman を入れて、起動しておきます。
 
 **2. Sandux を入れます。** 管理者の権限は要りません。シェルの設定も書き換えません。
 

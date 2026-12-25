@@ -24,12 +24,14 @@ The name is Sandbox + Linux.
 
 | Environment | What you need |
 | --- | --- |
-| Mac | Apple silicon, macOS 26 or later, and [Apple container](https://github.com/apple/container) |
+| Mac (Apple silicon, macOS 26 or later) | [Apple container](https://github.com/apple/container); Docker works too |
+| Other Macs (Intel, or macOS 15 and earlier) | Docker Desktop, OrbStack or Colima, with at least 4 GB of memory |
+| Windows | Ubuntu in [WSL 2](https://learn.microsoft.com/windows/wsl/install), with Docker in it |
 | Linux | x86_64 or arm64, with Docker or Podman (rootless Podman works) |
 | Disk space | About 800 MB to download and about 2.7 GB for the image, plus a few GB to work with |
 | To use Claude Code | A Claude account or an Anthropic API key |
 
-On Windows it should work inside Ubuntu on WSL2, but this has not been tested.
+On Windows, run all the commands below inside Ubuntu. The screen opens in your Windows browser.
 
 ## Getting started
 

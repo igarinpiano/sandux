@@ -25,6 +25,7 @@ case "$1" in
   run) [ ! -e "$F/slow" ] || sleep 2
        [ ! -e "$F/error" ] || { cat "$F/error" >&2; exit 125; }; touch "$F/up" ;;
   rm) rm -f "$F/up" ;;
+  info) cat "$F/size" 2>/dev/null ;;
   container) [ -e "$F/up" ]; exit ;;
   inspect) [ ! -e "$F/hiccup" ] || { rm "$F/hiccup"; exit 1; }; [ ! -e "$F/up" ] || echo true ;;
   exec) case "$*" in
@@ -86,12 +87,32 @@ check "and says nothing without a key" test -z "$(grep 'keeps the key' "$F/out")
 "$B" "$S" test-net --lan > "$F/out" 2>&1
 check "--lan without a value says so" grep -q 'needs a value' "$F/out"
 
+echo "### Other machines"
+fresh vm; echo "2 2000000000" > "$F/size"
+"$B" "$S" start --name vm > "$F/out" 2>&1
+check "a box gets no more CPUs than Docker's virtual machine has" grep -q -- '--cpus 2 ' "$F/calls"
+check "it says when that has too little memory" grep -q 'only 2000 MB' "$F/out"
+fresh big; echo "64 64000000000" > "$F/size"; "$B" "$S" start --name big > "$F/out" 2>&1
+check "with enough, a box gets the usual 4, and nothing is said" test -n "$(grep -- '--cpus 4 ' "$F/calls")" -a -z "$(grep 'MB of memory' "$F/out")"
+mkdir "$t/wsl"; printf '#!/bin/sh\nprintf "%%s|" "$@" > "$F/opened"\nexit 1\n' > "$t/wsl/rundll32.exe"; chmod +x "$t/wsl/rundll32.exe"
+(unset SANDUX_NO_OPEN; WSL_DISTRO_NAME=Ubuntu PATH="$t/wsl:$PATH" "$B" "$S" view big > "$F/out" 2>&1); rc=$?
+check "in WSL, the screen opens in the browser on Windows" test $rc = 0 -a "$(cat "$F/opened")" = "url.dll,FileProtocolHandler|$(sed -n 's/^screen:   //p' "$F/out")|"
+
 echo "### This machine's addresses (BusyBox writes them differently)"
-sed -n '/^host_nets() {/,/^}/p' "$S" > "$t/host_nets.sh"; mkdir "$t/busybox"
+sed -n '/^host_nets() {/,/^}/p; /^in_wsl() {/p; /^windows_program() {/,/^}/p' "$S" > "$t/host_nets.sh"; mkdir "$t/busybox"
 printf '#!/bin/sh\necho "eth0  Link encap:Ethernet"\necho "  inet addr:203.0.113.9  Bcast:203.0.113.255  Mask:255.255.255.0"\necho "  inet6 addr: 2001:db8::1/64 Scope:Global"\n' > "$t/busybox/ifconfig"
 chmod +x "$t/busybox/ifconfig"
 out="$(PATH="$t/busybox:$PATH" "$B" -c '. "$1"; host_nets' - "$t/host_nets.sh")"
 check "nothing broken comes out ($out)" test -z "$(printf '%s' "$out" | grep 'addr')"
+cat > "$t/wsl/ipconfig.exe" <<'I'
+#!/bin/sh
+printf 'Windows IP \\215\\\\\\220\\254\r\n\r\n   IPv6 Address. . . . : 2001:db8:1:2:3:4:5:6\r\n   Link-local. . . : fe80::1%%4\r\n'
+printf '   IPv4 \\203A\\203h : 203.0.113.77\r\n   Subnet . . . : 255.255.255.0\r\n   Gateway . . . : 203.0.113.1\r\n'
+I
+chmod +x "$t/wsl/ipconfig.exe"; nets() { WSL_DISTRO_NAME=Ubuntu PATH="$t/wsl:$PATH" "$B" -c '. "$1"; host_nets $2' - "$t/host_nets.sh" "$1"; }
+all="$(nets "")"; own="$(nets own)"
+check "in WSL, those of Windows are blocked too ($all)" test -n "$(echo " $all" | grep ' 2001:db8:1:2:3:4:5:6/48 ' | grep ' 203.0.113.77/32 ' | grep ' 203.0.113.1/32 ')" -a -z "$(echo "$all" | grep '255\.\|fe80')"
+check "but are not taken for addresses of Linux ($own)" test -z "$(echo "$own" | grep '203\.\|2001:db8:1:')"
 
 F="$follow"; rest=$((14 - SECONDS + since)); [ $rest -le 0 ] || sleep $rest
 watched() { pgrep -f "$S start --name follow" >/dev/null; }

@@ -1,0 +1,101 @@
+name: platforms
+# Tries sandux where people use it besides Linux: in WSL on Windows, and on a Mac with Docker (Intel, or an older macOS).
+# (Apple container cannot run on GitHub's Macs.) Takes long, so only for pull requests that change what runs outside the
+# box or how it is cut off, and when started by hand
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["bin/sandux", "install.sh", "image/sandux/entrypoint", "image/sandux/firewall", "image/sandux/nettest",
+            "tests/basic.sh", "tests/wsl.sh", ".github/workflows/platforms.yml"]
+
+permissions:
+  contents: read
+
+env:
+  REPO: ${{ github.repository }}
+  SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  wsl:
+    runs-on: windows-2025
+    timeout-minutes: 50
+    env:
+      WSLENV: REPO:SHA      # lets these two through into WSL
+      WSL_UTF8: 1
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Ubuntu in WSL
+        run: |
+          wsl --version
+          wsl --install -d Ubuntu-24.04 --no-launch
+          if ($LASTEXITCODE) { exit 1 }
+          # WSL stops when nothing runs in it, and Docker with it
+          Start-Process -WindowStyle Hidden wsl -ArgumentList '-d','Ubuntu-24.04','-u','root','--','sleep','infinity'
+          Start-Sleep 5
+          wsl -d Ubuntu-24.04 -u root -- bash -c 'cat /etc/os-release | head -2; uname -r; ps -o comm= 1'
+      # This repository uses SHA-256 and is public, so get it by hand, and in WSL (Windows would change the line endings)
+      - name: checkout
+        run: |
+          wsl -d Ubuntu-24.04 -u root -- bash -c 'set -e; git init -q --object-format=sha256 /src; cd /src; git fetch -q --depth=1 https://github.com/$REPO $SHA; git checkout -q FETCH_HEAD; git log --oneline -1'
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Docker
+        run: wsl -d Ubuntu-24.04 -u root -- bash /src/tests/wsl.sh setup
+      - name: tests
+        run: wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh test
+      - name: from Windows
+        run: |
+          $out = wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh screen
+          $out
+          $url = ($out | Select-String '^screen (.*)').Matches[0].Groups[1].Value
+          $blocked = ($out | Select-String '^blocked (.*)').Matches[0].Groups[1].Value
+          $ng = 0
+          $page = Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 $url
+          if ($page.Content -match 'noVNC') { "OK    the screen can be reached from Windows ($($page.StatusCode))" } else { "NG    another page answers"; $ng++ }
+          $mine = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127|169\.254)\.' } | ForEach-Object IPAddress
+          foreach ($a in $mine) {
+            if (" $blocked " -match " $([regex]::Escape($a))/") { "OK    the box is kept from Windows at $a" } else { "NG    the box is not kept from Windows at $a"; $ng++ }
+          }
+          $opened = $null
+          foreach ($i in 1..20) {
+            $opened = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'vnc\.html\?autoconnect=1&resize=scale' -and $_.Name -notmatch 'wsl|pwsh|powershell|bash|rundll32' } | Select-Object -First 1
+            if ($opened) { break }; Start-Sleep 1
+          }
+          if ($opened) { "OK    the screen opened in $($opened.Name), with its whole address" } else { "NG    the screen did not open in a browser on Windows"; $ng++ }
+          if ($ng) { exit 1 }
+
+  mac-docker:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      SANDUX_BACKEND: docker
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: checkout
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
+          git checkout -q FETCH_HEAD
+      - name: Docker (Colima)
+        run: |
+          sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize
+          # Ready-made ones from the makers: Homebrew has none for Intel Macs any more, and would build them for a quarter of an hour
+          mkdir -p ~/dl ~/.local ~/.docker/cli-plugins; cd ~/dl
+          gh release download -R lima-vm/lima -p 'lima-[0-9]*-Darwin-x86_64.tar.gz'
+          gh release download -R abiosoft/colima -p colima-Darwin-x86_64
+          gh release download -R docker/buildx -p 'buildx-*.darwin-amd64'
+          docker=$(curl -fsSL https://download.docker.com/mac/static/stable/x86_64/ | grep -o 'docker-[0-9.]*\.tgz' | sort -V | tail -1)
+          curl -fsSLO "https://download.docker.com/mac/static/stable/x86_64/$docker"
+          tar -xzf lima-*.tar.gz -C ~/.local
+          install -m 755 colima-Darwin-x86_64 ~/.local/bin/colima
+          install -m 755 buildx-*.darwin-amd64 ~/.docker/cli-plugins/docker-buildx
+          tar -xzf "$docker"; install -m 755 docker/docker ~/.local/bin/docker
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.local/bin:$PATH"
+          limactl --version; colima version; docker --version
+          colima start --cpu 3 --memory 8 --disk 40
+          docker info --format '{{.NCPU}} CPUs, {{.MemTotal}} bytes, {{.KernelVersion}}'
+      - name: build
+        run: bin/sandux build
+      - name: tests
+        run: /bin/bash tests/basic.sh
