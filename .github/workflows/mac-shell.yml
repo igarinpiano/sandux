@@ -12,7 +12,7 @@ permissions:
 jobs:
   mac-shell:
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - name: checkout
         env:
@@ -27,17 +27,19 @@ jobs:
       - name: install test
         run: SANDUX_TEST_BASH=/bin/bash /bin/bash tests/install.sh
       - name: diff / apply test
-        if: always()
+        if: ${{ !cancelled() }}
         run: /bin/bash tests/diff.sh
       - name: test of what happens when something goes wrong
-        if: always()
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3      # (when a step runs out of time the log stays, but not always when the whole job does)
         run: SANDUX_TEST_BASH=/bin/bash /bin/bash tests/faults.sh
       - name: test of copying files
-        if: always()
+        if: ${{ !cancelled() }}
         run: SANDUX_TEST_BASH=/bin/bash /bin/bash tests/cp.sh
       # The Rust version (cli/), which is to replace bin/sandux
       - name: Rust version
-        if: always()
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
         run: |
           (cd cli && cargo test --locked && cargo build --release --locked)
           export SANDUX_BIN="$PWD/cli/target/release/sandux"
