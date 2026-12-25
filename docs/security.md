@@ -71,7 +71,7 @@ IPv6 では、どちらのモードでも外へ出しません。家庭内LANの
 | Linux x86_64 + Podman（root なし） | CI で同じ確認 |
 | Linux arm64 + Docker | CI（本物の arm64）で同じ確認 |
 | Mac + Apple container | M4 の Mac（macOS 27.2.1）の実機で、IPv6 のある回線も含めて遮断を実測し、画面、箱の再開、`run` / `apply`、`pull`、コピーと貼り付けを確認（2026年12月）。CI では Apple container が動かないので、自動では確かめていない |
-| Windows（WSL 2 の Ubuntu + Docker） | GitHub の Windows 機（Windows Server 2025）で、ビルド・動作確認・遮断の実測。画面のページが Windows から開けることも確認 |
+| Windows（WSL 2 の Ubuntu + Docker） | GitHub の Windows 機（Windows Server 2025）で、ビルド・動作確認・遮断の実測。画面が Windows のブラウザで開くことと、Windows 本体のアドレスが塞がれることも確認 |
 | Intel の Mac + Docker（Colima） | GitHub の Mac で、ビルド・基本の動作確認・遮断の実測 |
 | Mac の Safari と Chrome | 画面まわりを変えるたびに、GitHub の Mac で、本物のブラウザに実際のキーを送って確認（箱の代わりに偽の画面を使う） |
 

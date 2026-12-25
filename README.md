@@ -23,7 +23,7 @@
 | 環境 | 必要なもの |
 | --- | --- |
 | Mac（Apple シリコン、macOS 26 以降） | [Apple container](https://github.com/apple/container)。Docker でも動きます |
-| そのほかの Mac（Intel、または macOS 25 以前） | Docker Desktop、OrbStack、Colima のどれか。メモリを 4GB 以上割り当ててください |
+| そのほかの Mac（Intel、または macOS 15 以前） | Docker Desktop、OrbStack、Colima のどれか。メモリを 4GB 以上割り当ててください |
 | Windows | [WSL 2](https://learn.microsoft.com/ja-jp/windows/wsl/install) の Ubuntu と、その中の Docker |
 | Linux | x86_64 か arm64、Docker か Podman（Podman は root なしでも動きます） |
 | 空き容量 | ダウンロードは約 800MB、イメージは約 2.7GB。作業用に、さらに数 GB の余裕を見てください |

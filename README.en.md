@@ -25,7 +25,7 @@ The name is Sandbox + Linux.
 | Environment | What you need |
 | --- | --- |
 | Mac (Apple silicon, macOS 26 or later) | [Apple container](https://github.com/apple/container); Docker works too |
-| Other Macs (Intel, or macOS 25 and earlier) | Docker Desktop, OrbStack or Colima, with at least 4 GB of memory |
+| Other Macs (Intel, or macOS 15 and earlier) | Docker Desktop, OrbStack or Colima, with at least 4 GB of memory |
 | Windows | Ubuntu in [WSL 2](https://learn.microsoft.com/windows/wsl/install), with Docker in it |
 | Linux | x86_64 or arm64, with Docker or Podman (rootless Podman works) |
 | Disk space | About 800 MB to download and about 2.7 GB for the image, plus a few GB to work with |
