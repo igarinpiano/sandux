@@ -128,7 +128,13 @@ while time.time() < limit:
     time.sleep(0.1)
 os.kill(pid, 9); print("it did not end")
 P
-typed() { python3 "$t/typed.py" "${@/#SANDUX/$S}"; }
+typed() {
+  local a args=()
+  for a; do
+    if [ "$a" != SANDUX ]; then args+=("$a"); elif [ -n "${SANDUX_BIN:-}" ]; then args+=("$S"); else args+=("$B" "$S"); fi
+  done
+  python3 "$t/typed.py" "${args[@]}"
+}
 status() { cat "$XDG_STATE_HOME"/sandux/runs/*/status; }
 fresh stop; touch "$F/forever"; rc=$(typed "is working in" ^C -- SANDUX run --repo "$repo" --command x)
 check "Ctrl-C during a run stops the work and takes what is there" test "$rc $(status)" = "0 interrupted" -a ! -e "$F/up"
@@ -139,7 +145,7 @@ check "Ctrl-C while the box starts leaves no box and no copy ($rc)" test "$rc $(
 fresh hangup; touch "$F/forever"; rc=$(typed "is working in" hangup -- SANDUX run --repo "$repo" --command x)
 check "when the terminal is closed, it takes what is there, and leaves no box ($rc)" test "$(status)" = interrupted -a ! -e "$F/up"
 fresh nohup; touch "$F/forever"; (sleep 4; rm "$F/forever") & NOHUP=1 typed "is working in" hangup -- SANDUX run --repo "$repo" --command x >/dev/null
-check "but not with nohup: the work goes on to its end" test "$(status)" = "done" -a ! -e "$F/up"
+check "but not with nohup: the work goes on to its end ($(status))" test "$(status)" = "done" -a ! -e "$F/up"
 fresh question; mkdir -p "$XDG_STATE_HOME/sandux/runs/1"; rc=$(typed "[y/N]" ^C -- SANDUX uninstall)
 check "Ctrl-C at a question is a no ($rc)" test "$rc" != 0 -a -d "$XDG_STATE_HOME/sandux/runs/1"
 
