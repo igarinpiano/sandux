@@ -13,7 +13,7 @@ case "${1:-}" in
   setup)
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
-    apt-get install -y -qq docker.io docker-buildx git curl jq python3 procps >/dev/null
+    apt-get install -y -qq docker.io docker-buildx git curl jq python3 procps gcc libc6-dev >/dev/null
     systemctl is-system-running --wait || true
     systemctl start docker && docker version --format 'Docker {{.Server.Version}}'
     useradd -m -s /bin/bash -G docker tester
