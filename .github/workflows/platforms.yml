@@ -29,7 +29,8 @@ jobs:
       - name: Ubuntu in WSL
         run: |
           wsl --version
-          wsl --install -d Ubuntu-24.04 --no-launch
+          # The list of what can be installed comes from a server that is briefly unavailable at times
+          foreach ($i in 1..5) { wsl --install -d Ubuntu-24.04 --no-launch; if (-not $LASTEXITCODE) { break }; Start-Sleep 20 }
           if ($LASTEXITCODE) { exit 1 }
           # WSL stops when nothing runs in it, and Docker with it
           Start-Process -WindowStyle Hidden wsl -ArgumentList '-d','Ubuntu-24.04','-u','root','--','sleep','infinity'
