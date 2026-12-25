@@ -99,7 +99,7 @@ mkdir "$t/wsl"; printf '#!/bin/sh\nprintf "%%s|" "$@" > "$F/opened"\nexit 1\n' >
 check "in WSL, the screen opens in the browser on Windows" test $rc = 0 -a "$(cat "$F/opened")" = "url.dll,FileProtocolHandler|$(sed -n 's/^screen:   //p' "$F/out")|"
 
 echo "### This machine's addresses (BusyBox writes them differently)"
-sed -n '/^host_nets() {/,/^}/p; /^in_wsl() {/p' "$S" > "$t/host_nets.sh"; mkdir "$t/busybox"
+sed -n '/^host_nets() {/,/^}/p; /^in_wsl() {/p; /^windows_program() {/,/^}/p' "$S" > "$t/host_nets.sh"; mkdir "$t/busybox"
 printf '#!/bin/sh\necho "eth0  Link encap:Ethernet"\necho "  inet addr:203.0.113.9  Bcast:203.0.113.255  Mask:255.255.255.0"\necho "  inet6 addr: 2001:db8::1/64 Scope:Global"\n' > "$t/busybox/ifconfig"
 chmod +x "$t/busybox/ifconfig"
 out="$(PATH="$t/busybox:$PATH" "$B" -c '. "$1"; host_nets' - "$t/host_nets.sh")"

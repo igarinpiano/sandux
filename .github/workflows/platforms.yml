@@ -43,19 +43,34 @@ jobs:
       - name: Docker
         run: wsl -d Ubuntu-24.04 -u root -- bash /src/tests/wsl.sh setup
       - name: tests
-        run: wsl -d Ubuntu-24.04 -u root -- bash /src/tests/wsl.sh test
-      - name: the screen opens in Windows
+        run: wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh test
+      - name: from Windows
         run: |
-          $url = wsl -d Ubuntu-24.04 -u root -- bash /src/tests/wsl.sh screen
-          "screen: $url"
+          $out = wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh screen
+          $out
+          $url = ($out | Select-String '^screen (.*)').Matches[0].Groups[1].Value
+          $blocked = ($out | Select-String '^blocked (.*)').Matches[0].Groups[1].Value
+          $ng = 0
           $page = Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 $url
-          if ($page.Content -match 'noVNC') { "OK    the page is reachable from Windows ($($page.StatusCode))" } else { "NG    it is another page"; exit 1 }
+          if ($page.Content -match 'noVNC') { "OK    the screen can be reached from Windows ($($page.StatusCode))" } else { "NG    another page answers"; $ng++ }
+          $mine = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127|169\.254)\.' } | ForEach-Object IPAddress
+          foreach ($a in $mine) {
+            if (" $blocked " -match " $([regex]::Escape($a))/") { "OK    the box is kept from Windows at $a" } else { "NG    the box is not kept from Windows at $a"; $ng++ }
+          }
+          $opened = $null
+          foreach ($i in 1..20) {
+            $opened = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'vnc\.html\?autoconnect=1&resize=scale' -and $_.Name -notmatch 'wsl|pwsh|powershell|bash|rundll32' } | Select-Object -First 1
+            if ($opened) { break }; Start-Sleep 1
+          }
+          if ($opened) { "OK    the screen opened in $($opened.Name), with its whole address" } else { "NG    the screen did not open in a browser on Windows"; $ng++ }
+          if ($ng) { exit 1 }
 
   mac-docker:
     runs-on: macos-15-intel
     timeout-minutes: 60
     env:
       SANDUX_BACKEND: docker
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: checkout
         run: |
@@ -65,9 +80,19 @@ jobs:
       - name: Docker (Colima)
         run: |
           sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize
-          brew install --quiet colima docker docker-buildx
-          mkdir -p ~/.docker/cli-plugins
-          ln -sf "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plugins/docker-buildx
+          # Ready-made ones from the makers: Homebrew has none for Intel Macs any more, and would build them for a quarter of an hour
+          mkdir -p ~/dl ~/.local ~/.docker/cli-plugins; cd ~/dl
+          gh release download -R lima-vm/lima -p 'lima-[0-9]*-Darwin-x86_64.tar.gz'
+          gh release download -R abiosoft/colima -p colima-Darwin-x86_64
+          gh release download -R docker/buildx -p 'buildx-*.darwin-amd64'
+          docker=$(curl -fsSL https://download.docker.com/mac/static/stable/x86_64/ | grep -o 'docker-[0-9.]*\.tgz' | sort -V | tail -1)
+          curl -fsSLO "https://download.docker.com/mac/static/stable/x86_64/$docker"
+          tar -xzf lima-*.tar.gz -C ~/.local
+          install -m 755 colima-Darwin-x86_64 ~/.local/bin/colima
+          install -m 755 buildx-*.darwin-amd64 ~/.docker/cli-plugins/docker-buildx
+          tar -xzf "$docker"; install -m 755 docker/docker ~/.local/bin/docker
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.local/bin:$PATH"
+          limactl --version; colima version; docker --version
           colima start --cpu 3 --memory 8 --disk 40
           docker info --format '{{.NCPU}} CPUs, {{.MemTotal}} bytes, {{.KernelVersion}}'
       - name: build

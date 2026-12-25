@@ -1,11 +1,11 @@
 #!/bin/bash
-# Sets up Docker in a fresh Ubuntu in WSL, and runs the tests there as an ordinary user (for .github/workflows/platforms.yml).
-#   wsl -d Ubuntu-24.04 -u root -- bash tests/wsl.sh setup      Docker, and a user "tester" with a copy of this repository
-#   wsl -d Ubuntu-24.04 -u root -- bash tests/wsl.sh test       build, smoke.sh and test-net
-#   wsl -d Ubuntu-24.04 -u root -- bash tests/wsl.sh screen     start a box and print the address of its screen
+# Runs the tests in a fresh Ubuntu in WSL (for .github/workflows/platforms.yml).
+#   wsl -d Ubuntu-24.04 -u root -- bash tests/wsl.sh setup       Docker, and a user "tester" with a copy of this repository
+#   wsl -d Ubuntu-24.04 -u tester -- bash tests/wsl.sh test      build, smoke.sh and test-net
+#   wsl -d Ubuntu-24.04 -u tester -- bash tests/wsl.sh screen    starts a box, which opens its screen in Windows. Prints
+#                                                                the address of the screen, and what is blocked
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-as_tester() { su - tester -c "cd ~/sandux && export SANDUX_NO_OPEN=1 WSL_DISTRO_NAME='${WSL_DISTRO_NAME:-}' && $1"; }
 case "${1:-}" in
   setup)
     export DEBIAN_FRONTEND=noninteractive
@@ -16,11 +16,16 @@ case "${1:-}" in
     useradd -m -s /bin/bash -G docker tester
     cp -R "$here" /home/tester/sandux && chown -R tester: /home/tester/sandux ;;
   test)
-    as_tester 'uname -r; ip -o -4 addr show; bin/sandux build' | tail -20
+    cd ~/sandux; export SANDUX_NO_OPEN=1
+    id; uname -r; ip -o -4 addr show
+    bin/sandux build > ~/build.log 2>&1 || { tail -40 ~/build.log; exit 1; }
     rc=0
-    as_tester 'tests/smoke.sh' || rc=1
-    as_tester 'bin/sandux test-net' || rc=1
+    tests/smoke.sh || rc=1
+    bin/sandux test-net || rc=1
     exit $rc ;;
-  screen) as_tester 'bin/sandux start --name screen' | sed -n 's/^screen: *//p' ;;
+  screen)
+    cd ~/sandux
+    bin/sandux start --name screen | sed -n 's/^screen: */screen /p'
+    echo "blocked $(cat ~/.local/state/sandux/sandux-screen/host-nets)" ;;
   *) sed -n '2,7p' "$0"; exit 2 ;;
 esac
