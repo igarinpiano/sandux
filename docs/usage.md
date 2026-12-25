@@ -63,7 +63,7 @@ sandux cp :report.md .              # 動いている箱が1つだけなら、�
 
 ## 箱に入っているもの
 
-Node.js、Python（`venv` と `pip`）、C / C++ のコンパイラ、Git、`gh`、Chromium が入っています。ほかの言語は [mise](https://mise.jdx.dev/) で入れます（Claude に頼めば入れてくれます）。
+Node.js、Python（`venv` と `pip`）、C / C++ のコンパイラ、Git、`gh`、`vim`、`nano`、Chromium が入っています。ほかの言語は [mise](https://mise.jdx.dev/) で入れます（Claude に頼めば入れてくれます）。
 
 ```sh
 mise use -g rust go java        # 例。バージョンは go@1.25 のように書く

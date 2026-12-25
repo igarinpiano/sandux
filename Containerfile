@@ -35,7 +35,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl git ripgrep jq less tmux procps tini tzdata \
-      nano vim-tiny unzip xz-utils \
+      nano vim unzip xz-utils \
       nftables iproute2 \
       libatomic1 \
       build-essential pkg-config python3-venv python3-pip python3-dev libssl-dev \
@@ -115,6 +115,10 @@ COPY image/novnc/ /usr/share/novnc/app/
 RUN sed -i 's#^</head>#    <script type="module" src="app/sandux-clipboard.js"></script>\n</head>#' /usr/share/novnc/vnc.html \
  && sed -i '/^<head>/r /usr/share/novnc/app/recover.html' /usr/share/novnc/vnc.html \
  && grep -q sandux-clipboard.js /usr/share/novnc/vnc.html && grep -q sandux-reloads /usr/share/novnc/vnc.html
+RUN install -m 644 /etc/sandux/vimrc /etc/vim/vimrc.local
+# xdg-open does not go by BROWSER (below) when there is a screen, but by these
+RUN install -m 644 /etc/sandux/browser.desktop /usr/share/applications/sandux-browser.desktop \
+ && install -D -m 644 /etc/sandux/mimeapps.list /etc/xdg/mimeapps.list
 # Tell Claude Code where it is (which hosts it can reach, how to ask for more)
 RUN install -D -m 644 /etc/sandux/claude.md /etc/claude-code/CLAUDE.md
 # Chromium must not hide which site it connects to, or the proxy would refuse it (see image/sandux/proxy)
@@ -138,7 +142,12 @@ RUN chmod 0755 /usr/local/lib/sandux/* \
 # Playwright CLI uses Debian's chromium, with the sandbox left on. PROXIED_LOOPBACK: let the browser open localhost in
 # dev mode too (Playwright sends even that through the proxy, which refuses it), to look at a web app made in the box
 # GitHub CLI: no update notices (it cannot update itself here), and no telemetry
+# XDG_..., DESKTOP_SESSION: which desktop this is. A login screen would set these, but there is none
 ENV DISABLE_AUTOUPDATER=1 \
+    DESKTOP_SESSION=openbox \
+    XDG_CURRENT_DESKTOP=openbox \
+    XDG_SESSION_DESKTOP=openbox \
+    XDG_SESSION_TYPE=x11 \
     GH_NO_UPDATE_NOTIFIER=1 \
     GH_TELEMETRY=0 \
     PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK=1 \

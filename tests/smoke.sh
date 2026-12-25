@@ -47,6 +47,7 @@ for mode in dev research; do
   # Claude's login does not open in the box's browser (when that fails, Claude Code prints the URL)
   ex sh -c '"$BROWSER" https://claude.com/x' >/dev/null 2>&1 && ng "$mode: Claude's login opens in the box's browser" || ok "$mode: Claude's login does not open in the box's browser"
   ex sh -c '"$BROWSER" https://github.com/login/device' >/dev/null 2>&1 && ng "$mode: GitHub's login opens in the box's browser" || ok "$mode: GitHub's login does not open in the box's browser"
+  ex timeout 20 xdg-open https://claude.ai/login >/dev/null 2>&1; ex ps -eo args= | grep -q '[/]usr/lib/chromium/chromium ' && ng "$mode: xdg-open opens Claude's login in the box" || ok "$mode: nor through xdg-open"
   curl -fs --noproxy '*' "http://127.0.0.1:$port/app/sandux-clipboard.js" | has clipboardPasteFrom && ok "$mode: the screen has the copy and paste keys" || ng "$mode: the screen does not have the copy and paste keys"
 
   # Another website in the user's browser must not be able to connect to the screen
@@ -82,6 +83,10 @@ for mode in dev research; do
     ok "$mode: there are a C compiler and Python's venv" || ng "$mode: the C compiler or Python's venv does not work: $v"
   v=$(ex sh -c 'cd "$(mktemp -d)" && git init -q && git commit -q --allow-empty -m x && timeout 30 git ls-remote git@github.com:cli/cli HEAD' 2>&1) && [ ${#v} -gt 40 ] &&
     ok "$mode: git commits, and takes git@github.com: addresses" || ng "$mode: git does not commit, or not take git@github.com: addresses: $v"
+
+  v=$(ex tmux run-shell 'echo "$XDG_CURRENT_DESKTOP $XDG_SESSION_TYPE"' 2>&1); [ "$v" = "openbox x11" ] && ok "$mode: programs can tell which desktop this is" || ng "$mode: programs cannot tell which desktop this is ($v)"
+  v=$(ex sh -c 'echo "def f(): pass" > /tmp/a.py; vim -es -u /etc/vim/vimrc -c "syntax on" -c "redir! > /tmp/v | silent echo &mouse . synIDattr(synID(1,1,1),\"name\") | redir END" -c "qa!" /tmp/a.py; tr -d "\n" < /tmp/v' 2>&1)
+  [ "$v" = pythonStatement ] && ok "$mode: Vim works, with colors, and leaves the mouse alone" || ng "$mode: Vim does not work as it should ($v)"
 
   v=$(ex claude --version 2>&1) && ok "$mode: Claude Code $v" || ng "$mode: claude does not work: $v"
   v=$(ex node --version 2>&1) && ok "$mode: Node.js $v" || ng "$mode: node does not work: $v"
@@ -121,6 +126,9 @@ for mode in dev research; do
     ex timeout 60 sh -c '"$BROWSER" http://localhost:8000/recover.html#opened'; v=$(ex timeout 60 playwright-cli eval location.href 2>&1)
     printf '%s\n' "$v" | has '#opened' && [ "$(ex ps -eo args= | grep '[/]usr/lib/chromium/chromium ' | grep -vc -- --type=)" = 1 ] &&
       ok "$mode: links from programs open in the same browser" || ng "$mode: links from programs do not open in the same browser: $v"
+    ex timeout 60 xdg-open http://localhost:8000/recover.html#xdg >/dev/null 2>&1; v=$(ex timeout 60 playwright-cli eval location.href 2>&1)
+    printf '%s\n' "$v" | has '#xdg' && [ "$(ex ps -eo args= | grep '[/]usr/lib/chromium/chromium ' | grep -vc -- --type=)" = 1 ] &&
+      ok "$mode: and through xdg-open as well" || ng "$mode: xdg-open does not open links in the same browser: $v"
     ex timeout 60 playwright-cli goto "$url" >/dev/null 2>&1
     t=$(ex timeout 60 playwright-cli eval "document.title" 2>&1 | tail -3)
     echo "      title: $t"
