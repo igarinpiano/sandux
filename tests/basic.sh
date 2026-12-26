@@ -12,9 +12,10 @@ export SANDUX_NO_OPEN=1
 name="basic$$"; box="sandux-$name"
 t="$(cd "$(mktemp -d)" && pwd -P)"
 fails=0
+show() { sed 's/^password:.*/password: (hidden)/; s/^/      /'; }
 ok() { echo "OK    $*"; }
 ng() { echo "NG    $*"; fails=$((fails + 1)); }
-check() { local n="$1"; shift; if "$@"; then ok "$n"; else ng "$n"; tail -14 "$t/out" 2>/dev/null | sed 's/^/      /'; fi; }
+check() { local n="$1"; shift; if "$@"; then ok "$n"; else ng "$n"; tail -14 "$t/out" 2>/dev/null | show; fi; }
 # What sandux itself would use
 case "${SANDUX_BACKEND:-}" in
   ?*) backend="$SANDUX_BACKEND" ;;
@@ -28,7 +29,7 @@ trap '"$S" reset "$name" >/dev/null 2>&1; rm -rf "$t"' EXIT
 echo "### $(uname -srm), $backend: $("$cli" --version 2>/dev/null | head -1), bash $BASH_VERSION"
 
 echo "### A box"
-"$S" start --name "$name" > "$t/out" 2>&1; rc=$?; sed 's/^password:.*/password: (hidden)/; s/^/      /' "$t/out"
+"$S" start --name "$name" > "$t/out" 2>&1; rc=$?; show < "$t/out"
 check "it starts" test $rc = 0
 url="$(sed -n 's/^screen: *//p' "$t/out" | sed 's/?.*//')"
 check "its screen answers at $url" test -n "$(curl -fsS --noproxy '*' --max-time 10 "$url" 2>"$t/out" | grep -i novnc | head -1)"

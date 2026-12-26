@@ -17,6 +17,18 @@
   This product includes software developed at Docker, Inc. (https://www.docker.com).
   ```
 
+### `cli/musl-COPYRIGHT`
+
+[musl](https://musl.libc.org/)（MIT）のライセンス文です。下の Linux 用の実行ファイルに添えるために置いています。
+
+## 配布している実行ファイル（[GitHub Releases](https://github.com/igarinpiano/sandux/releases)）に含まれるもの
+
+ライセンスの全文は、実行ファイルと同じ `tar.gz` に入っています。
+
+- **Rust の部品（crate）**（MIT、Apache-2.0、Unlicense、BSD-3-Clause、Unicode-3.0）: `LICENSES-crates.txt`。一覧は [`cli/Cargo.lock`](cli/Cargo.lock) にあります
+- **Rust の標準ライブラリ**（MIT / Apache-2.0 ほか）: `LICENSES-rust.html`
+- **musl**（MIT。Linux 用だけ）: `LICENSES-musl.txt`
+
 ## 配布しているイメージ（`ghcr.io/igarinpiano/sandux`）に含まれるもの
 
 - **Debian のパッケージ**（Chromium、TigerVNC、openbox、tint2、wmctrl、xdotool、xclip、xterm、tmux、Noto CJK など）:それぞれのライセンスは、イメージの中の `/usr/share/doc/<パッケージ>/copyright` にあります。ソースコードは[Debian](https://www.debian.org/distrib/packages) から入手できます（過去の版は [snapshot.debian.org](https://snapshot.debian.org/)）

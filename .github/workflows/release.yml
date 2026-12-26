@@ -1,0 +1,104 @@
+name: release
+
+# Builds the executable (cli/) for every system, tries it, and puts it on GitHub Releases.
+# Until all of them have passed it is a draft, which only the owner can see, so the latest release is always one that works.
+# (The files go from job to job through that draft: this repository allows no Actions from outside, not even GitHub's own)
+on:
+  push:
+    branches: [main]
+    # What is in the executable
+    paths: ['cli/**', 'image/**', 'seccomp/**', 'Containerfile*', '.dockerignore', 'LICENSE', 'NOTICE', '.github/workflows/release.yml']
+  workflow_dispatch:
+
+permissions: {}
+
+# Two at once could put latest in the wrong order, so one after the other
+concurrency:
+  group: release
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  GH_REPO: ${{ github.repository }}
+  SHA: ${{ github.sha }}
+
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.draft.outputs.tag }}
+    steps:
+      - name: draft
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(TZ=Asia/Tokyo date +%Y%m%d)-${SHA::7}"      # named like the image (publish.yml)
+          case "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || echo none)" in
+            false) echo "::error::$tag has been released already"; exit 1 ;;
+            none)
+              gh release create "$tag" --draft --target "$SHA" --title "sandux $tag" --notes "The executable of sandux, for Linux (x86_64 and arm64) and macOS (Apple silicon and Intel).
+
+          There is no need to download it by hand: see [how to install sandux](https://github.com/$GH_REPO/blob/main/README.en.md)." ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: draft
+    strategy:
+      matrix:
+        # The Intel Mac builds for Apple silicon as well (mac-shell.yml tries that on every pull request; those machines are often
+        # all taken)
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: write      # to add files to the draft
+    env:
+      SANDUX_BACKEND: docker
+    steps:
+      # This repository uses SHA-256, so actions/checkout does not work. Check it out by hand
+      - name: checkout
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://github.com/$GH_REPO" "$SHA"
+          git checkout -q FETCH_HEAD
+      - name: package
+        run: |
+          cli/package.sh
+          mkdir "$RUNNER_TEMP/try" && tar -xzf cli/target/package/sandux-*.tar.gz -C "$RUNNER_TEMP/try" --strip-components=1
+          echo "SANDUX_BIN=$RUNNER_TEMP/try/sandux" >> "$GITHUB_ENV"
+      - name: tests without boxes
+        run: tests/diff.sh && tests/faults.sh && tests/cp.sh && tests/install.sh
+      - name: tests with boxes
+        if: runner.os == 'Linux'
+        run: |
+          "$SANDUX_BIN" build
+          tests/basic.sh
+      - name: add it to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.draft.outputs.tag }}
+        run: gh release upload "$TAG" cli/target/package/sandux-*.tar.gz* --clobber
+
+  publish:
+    needs: [draft, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.draft.outputs.tag }}
+        run: |
+          mkdir files && cd files && gh release download "$TAG"
+          for name in linux-x86_64 linux-aarch64 macos; do sha256sum -c "sandux-$name.tar.gz.sha256"; done
+          gh release edit "$TAG" --draft=false --latest
+          echo "https://github.com/$GH_REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"

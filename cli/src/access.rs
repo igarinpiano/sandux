@@ -102,7 +102,10 @@ impl Sandux {
             fail!("{name} is in research mode, where every public website is allowed. There is no allowlist");
         }
         if !quietly(&mut self.engine.root(&name, &["test", "-x", SCRIPT]), None)? {
-            fail!("{name} was made by an older sandux, which cannot do this. Save your work, then: sandux reset {}", short(&name));
+            fail!(
+                "{name} was made from an older image, which cannot do this. Save your work, then: sandux pull, and sandux reset {}",
+                short(&name)
+            );
         }
         Ok(name)
     }

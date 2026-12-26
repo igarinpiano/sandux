@@ -77,7 +77,12 @@ must_open() {
           *:*) skip "$1 $2 (this network has no IPv6)" ;;
           *)   skip "$1 $2 (no route in this environment, so this cannot be tried: ${err##*: })" ;;
         esac ;;
-      *) ng "$1 $2 cannot be reached (${err##*: })" ;;
+      *)
+        case "$mode $addr $err" in
+          # A Mac, for one, drops what a box of Apple container sends to its own IPv6 addresses
+          "none "*:*" timeout") skip "$1 $2 (does not answer over IPv6, with no firewall either, so this cannot be tried)" ;;
+          *) ng "$1 $2 cannot be reached (${err##*: })" ;;
+        esac ;;
     esac
   fi
 }

@@ -19,7 +19,8 @@ check() { local n="$1"; shift; if "$@"; then ok "$n"; else ng "$n"; [ ! -f "$F/o
 sandux() { if [ -n "${SANDUX_BIN:-}" ]; then "$S" "$@"; else "$B" "$S" "$@"; fi; }
 
 # The made-up docker. The files in $F say what happens: up (a box is there), hiccup (the next query fails),
-# error (what docker run says when it fails), slow (docker run takes a while), forever (the work in the box never ends)
+# error (what docker run says when it fails), slow (docker run takes a while), forever (the work in the box never ends),
+# old (the image is from before there was an allowlist to change)
 cat > "$t/bin/docker" <<'D'
 #!/bin/bash
 echo "$*" >> "$F/calls"
@@ -33,6 +34,7 @@ case "$1" in
   container) [ -e "$F/up" ]; exit ;;
   inspect) [ ! -e "$F/hiccup" ] || { rm "$F/hiccup"; exit 1; }; [ ! -e "$F/up" ] || echo true ;;
   exec) case "$*" in
+    *"test -x"*/allowlist) [ ! -e "$F/old" ] || exit 1 ;;
     *prepare*) cat >/dev/null; echo 1111111111111111111111111111111111111111 ;;
     *"test -f"*) [ ! -e "$F/forever" ] || exit 1; [ ! -e "$F/ended" ] || exit 0; touch "$F/hiccup" "$F/ended"; exit 1 ;;   # not yet; done the next time
     *"cat >"*) cat >/dev/null ;;
@@ -148,6 +150,17 @@ fresh nohup; touch "$F/forever"; (sleep 4; rm "$F/forever") & NOHUP=1 typed "is 
 check "but not with nohup: the work goes on to its end ($(status))" test "$(status)" = "done" -a ! -e "$F/up"
 fresh question; mkdir -p "$XDG_STATE_HOME/sandux/runs/1"; rc=$(typed "[y/N]" ^C -- SANDUX uninstall)
 check "Ctrl-C at a question is a no ($rc)" test "$rc" != 0 -a -d "$XDG_STATE_HOME/sandux/runs/1"
+
+echo "### An old image, and a network that is not all there"
+fresh old; touch "$F/old"; sandux start --name old > "$F/out" 2>&1; sandux allow old example.com > "$F/out" 2>&1; rc=$?
+check "allow says how to get a box that can do it" test $rc != 0 -a -n "$(grep 'sandux pull, and sandux reset old' "$F/out")"
+mkdir "$t/net"; printf '#!/bin/sh\ncase "$*" in *"$ANSWERS"*) exit 0;; esac; exit 124\n' > "$t/net/timeout"
+printf '#!/bin/sh\necho default via fe80::1\n' > "$t/net/ip"; printf '#!/bin/sh\n' > "$t/net/getent"; chmod +x "$t/net"/*
+nettest() { ANSWERS="$1" PATH="$t/net:$PATH" "$B" "$here/image/sandux/nettest" --mode "$2" --open 192.0.2.1:80 --open '[2001:db8::1]:80' > "$F/out" 2>&1; }
+nettest 192.0.2.1 none; rc=$?
+check "test-net, without the firewall: an IPv6 address that does not answer is not held against it" test $rc = 0 -a -n "$(grep '^SKIP .*2001:db8::1' "$F/out")"
+nettest 2001:db8::1 none; rc=$?
+check "an IPv4 address that does not answer is" test $rc = 1 -a -n "$(grep '^NG .*192.0.2.1' "$F/out")"
 
 echo "### Other machines"
 fresh vm; echo "2 2000000000" > "$F/size"

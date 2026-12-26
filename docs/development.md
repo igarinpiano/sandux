@@ -42,6 +42,7 @@ cargo build --release                             # target/release/sandux（imag
 cd .. && SANDUX_BIN="$PWD/cli/target/release/sandux" tests/diff.sh
 ```
 
+- `cli/package.sh` で、配る形（`cli/target/package/` の `tar.gz`）になります。Linux 用はどのディストリビューションでも動くように musl で静的に、Mac 用は Apple シリコンと Intel を1つにまとめて作ります。中には、使っている部品のライセンスも入ります
 - 箱の材料（`Containerfile`、`image/`、`seccomp/`）は実行ファイルの中に入れてあり、使うときに `~/.local/state/sandux/files-…/` へ広げます。配るのは実行ファイル1つで済みます
 - 箱から来るもの（`cp`、差分、ログ）は、AI が好きに書き換えられます。大きさと時間に上限を付け、端末に出す前に `clean` を通し、`tar` は外のコマンドに任せず自分で広げます
 - `curl` や手元の `tar` は使いません（`sandux update` だけは `install.sh` を動かすので `curl` と bash が要ります）。`git` は `run` / `diff` / `apply` で使います
@@ -58,6 +59,11 @@ cd .. && SANDUX_BIN="$PWD/cli/target/release/sandux" tests/diff.sh
 | `copy.rs` | `cp`、箱から来た tar を広げる |
 | `run.rs` / `review.rs` | `run` と記録 / `diff` と `apply`、警告 |
 | `install.rs` | `version` / `update` / `uninstall` |
+| `../package.sh` / `../licenses.py` | 配る形にする / 部品のライセンスを集める（1つでも欠けると止まる） |
+
+### 公開（GitHub Releases）
+
+main に入ると、[`release.yml`](../.github/workflows/release.yml) が Linux（x86_64 / arm64）と Mac の実行ファイルを作り、試験に通ってから [Releases](https://github.com/igarinpiano/sandux/releases) に置きます。1つでも落ちると下書きのまま残り、最新版は前のものから変わりません。名前はイメージと同じ `日付-コミット` です。残った下書きは手で消してください。
 
 ## 中身
 
@@ -99,7 +105,7 @@ image/sandux/open-url      箱の中から URL を開くときに通す（Claude
 image/sandux/open-browser  タスクバーの「Browser」。ブラウザを前に出すか、閉じていれば開く
 image/novnc/               画面（noVNC）に足すコピーと貼り付けのキー
 image/etc/                 許可リストと、Chromium・窓の配置（openbox）・タスクバー（tint2）の設定
-.github/                   PR の確認（ci.yml）、イメージの自動ビルド（publish.yml）、依存の更新（dependabot.yml）
+.github/                   PR の確認（ci.yml）、イメージの自動ビルド（publish.yml）、実行ファイルの公開（release.yml）、依存の更新（dependabot.yml）
 tests/smoke.sh             イメージの動作確認（CI）
 tests/desktop.py           画面の操作の確認（smoke.sh から動かす）
 tests/basic.sh             どの環境でも動く、基本の動作確認（新しい環境を手で確かめるときにも）
@@ -109,6 +115,7 @@ tests/diff.sh              diff / apply の確認（箱なしで動く）
 tests/page.py              箱なしの試験で、箱の画面のページの代わりをする
 tests/cp.sh                cp の確認（細工したものを箱が返す場面も。箱なしで動く）
 tests/faults.sh            Docker が一瞬答えない、同じ名前で同時に起動する、などの確認（箱なしで動く）
+tests/runner-dns.sh        GitHub の一部の機械の DNS に合わせる（CI の Podman 用）
 tests/proxy.py             許可リスト付きプロキシの確認（箱なしで動く）
 tests/seccomp.py           seccomp フィルターの確認（箱なしで動く）
 tests/clipboard.sh         画面のコピーと貼り付けの確認（本物のブラウザで動かす）

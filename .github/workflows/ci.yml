@@ -134,6 +134,8 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
+      - name: name lookups
+        run: tests/runner-dns.sh
       - name: build
         run: podman --version && bin/sandux build
       - name: smoke test
@@ -198,10 +200,12 @@ jobs:
           for t in aarch64-apple-darwin x86_64-pc-windows-gnu; do
             rustup target add "$t" && cargo clippy --locked --all-targets --target "$t" -- -D warnings
           done
+      # What is put on GitHub Releases (release.yml)
       - name: tests without boxes
         run: |
-          (cd cli && cargo build --release --locked)
-          export SANDUX_BIN="$PWD/cli/target/release/sandux"
+          cli/package.sh
+          mkdir "$RUNNER_TEMP/try" && tar -xzf cli/target/package/sandux-*.tar.gz -C "$RUNNER_TEMP/try" --strip-components=1
+          export SANDUX_BIN="$RUNNER_TEMP/try/sandux"
           tests/diff.sh && tests/faults.sh && tests/cp.sh && tests/install.sh
 
   rust-boxes:
@@ -225,11 +229,15 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
+      - name: name lookups
+        if: matrix.backend == 'podman'
+        run: tests/runner-dns.sh
       - name: build
         run: |
-          (cd cli && cargo build --release --locked)
-          echo "SANDUX_BIN=$PWD/cli/target/release/sandux" >> "$GITHUB_ENV"
-          cli/target/release/sandux build
+          cli/package.sh
+          sandux="$(echo "$PWD"/cli/target/package/sandux-*/sandux)"
+          echo "SANDUX_BIN=$sandux" >> "$GITHUB_ENV"
+          "$sandux" build
       - name: smoke test
         run: |
           set -o pipefail
@@ -291,6 +299,12 @@ jobs:
         run: |
           set -o pipefail
           SANDUX_NO_OPEN=1 bin/sandux test-net 2>&1 | tee arm64-nettest.log
+      - name: tests of the Rust version
+        if: always()
+        run: |
+          set -o pipefail
+          cli/package.sh
+          SANDUX_BIN="$(echo "$PWD"/cli/target/package/sandux-*/sandux)" tests/basic.sh 2>&1 | tee arm64-rust.log
       - name: summary
         if: always()
         run: |

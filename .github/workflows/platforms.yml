@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# Macs are scarce, so do not go on with a version that has been replaced
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   REPO: ${{ github.repository }}
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
