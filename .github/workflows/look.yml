@@ -1,0 +1,54 @@
+name: look
+# Temporary: after which step can the Intel Mac no longer look up api.github.com?
+on:
+  push:
+    branches: [claude/wonderful-planck-09k8kv]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GH_REPO: ${{ github.repository }}
+  GH_TOKEN: ${{ github.token }}
+  SHA: ${{ github.sha }}
+jobs:
+  steps:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    env:
+      SANDUX_BACKEND: docker
+    steps:
+      - name: checkout
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://github.com/$GH_REPO" "$SHA"
+          git checkout -q FETCH_HEAD
+          cat > "$RUNNER_TEMP/probe" <<'P'
+          #!/bin/bash
+          echo "=== $1 $(date +%T)"
+          t=$SECONDS; gh api rate_limit --jq '"gh ok"' 2>&1 | head -1; echo "gh: $((SECONDS - t)) s"
+          for h in api.github.com github.com uploads.github.com static.crates.io; do
+            t=$SECONDS; echo "$h: $(curl -sS -o /dev/null --max-time 20 -w '%{http_code} at %{remote_ip}, looked up in %{time_namelookup}' "https://$h/" 2>&1 | tr '\n' ' ') ($((SECONDS - t)) s)"
+          done
+          P
+          chmod +x "$RUNNER_TEMP/probe"
+          "$RUNNER_TEMP/probe" start; which gh; scutil --dns | sed -n 1,14p; cat /etc/resolv.conf | grep -v '^#'; grep -v '^#' /etc/hosts
+      - name: package
+        run: |
+          cli/package.sh >/dev/null 2>&1; "$RUNNER_TEMP/probe" "after package"
+          echo "SANDUX_BIN=$PWD/cli/target/package/sandux-macos/sandux" >> "$GITHUB_ENV"
+      - name: tests
+        run: |
+          for t in diff cp install faults; do tests/$t.sh | tail -1; "$RUNNER_TEMP/probe" "after $t"; done
+      - name: later
+        run: |
+          "$RUNNER_TEMP/probe" "in the next step"; dscacheutil -q host -a name api.github.com
+          ns=$(awk '$1 == "nameserver" {print $2; exit}' /etc/resolv.conf); dig +time=3 +tries=1 api.github.com "@$ns" | sed -n 1,20p
+          ps -axo pid,etime,command | grep -v 'System\|/usr/libexec\|/usr/sbin' | cut -c1-150 | tail -25
+  waiting:
+    runs-on: macos-15-intel
+    timeout-minutes: 12
+    steps:
+      - run: |
+          for i in 1 2 3 4 5 6 7 8 9 10; do t=$SECONDS; echo "$(date +%T) $(gh api rate_limit --jq '"gh ok"' 2>&1 | head -1) ($((SECONDS - t)) s)"; sleep 30; done
