@@ -254,7 +254,7 @@ impl Sandux {
         let runs = self.state.join("runs");
         sys::make_private_dir(&self.state)?;
         sys::make_private_dir(&runs)?;
-        let now = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S").to_string();
+        let now = jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S").to_string();
         for n in 1..100 {
             let id = if n == 1 { now.clone() } else { format!("{now}-{n}") };
             let dir = runs.join(&id);

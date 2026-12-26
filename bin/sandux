@@ -876,7 +876,7 @@ dev_box() {  # dev_box [BOX] : a running box in dev mode that is new enough
   [ "$(cat "$(state "$box")/mode" 2>/dev/null)" != research ] ||
     die "$box is in research mode, where every public website is allowed. There is no allowlist"
   "$CLI" exec --user root "$box" test -x /usr/local/lib/sandux/allowlist 2>/dev/null ||
-    die "$box was made by an older sandux, which cannot do this. Save your work, then: sandux reset ${box#"$PREFIX"}"
+    die "$box was made from an older image, which cannot do this. Save your work, then: sandux pull, and sandux reset ${box#"$PREFIX"}"
   echo "$box"
 }
 

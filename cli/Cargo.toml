@@ -10,9 +10,9 @@ publish = false
 
 # Kept few on purpose: every one of these runs on the user's own machine, outside any box
 [dependencies]
-getrandom = "0.3"                                       # passwords
-if-addrs = "0.14"                                       # this machine's own addresses
-jiff = "0.2"                                            # local time, and the name of the time zone
+getrandom = "0.4"                                       # passwords
+if-addrs = "0.16"                                       # this machine's own addresses
+jiff = "1.1"                                            # local time, and the name of the time zone
 tar = { version = "0.4", default-features = false }     # copying files in and out of a box
 
 # Ctrl-C, a closed terminal, kill

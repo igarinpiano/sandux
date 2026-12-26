@@ -9,10 +9,15 @@ on:
 permissions:
   contents: read
 
+# Macs are scarce, so do not go on with a version that has been replaced
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   mac-shell:
     runs-on: macos-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - name: checkout
         env:
@@ -39,8 +44,11 @@ jobs:
       # The Rust version (cli/), which is to replace bin/sandux
       - name: Rust version
         if: ${{ !cancelled() }}
-        timeout-minutes: 6
+        timeout-minutes: 8
         run: |
-          (cd cli && cargo test --locked && cargo build --release --locked)
-          export SANDUX_BIN="$PWD/cli/target/release/sandux"
+          (cd cli && cargo test --locked)
+          # What is put on GitHub Releases (release.yml), for both kinds of Mac
+          cli/package.sh
+          export SANDUX_BIN="$PWD/cli/target/package/sandux-macos/sandux"
+          lipo -archs "$SANDUX_BIN"
           bad=0; for t in diff faults cp install; do /bin/bash "tests/$t.sh" || bad=1; done; exit $bad

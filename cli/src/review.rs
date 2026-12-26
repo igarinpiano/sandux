@@ -321,7 +321,7 @@ impl Sandux {
         if !apply(&[])? {
             fail!("could not apply the patch (check with git status)");
         }
-        let now = jiff::Zoned::now().strftime("%F %T").to_string();
+        let now = jiff::ZonedDateTime::now().strftime("%F %T").to_string();
         fs::write(run.dir.join("applied"), format!("{now}\n")).about(run.dir.display())?;
         out!("Applied (not committed yet; check with git diff)");
         Ok(())

@@ -14,7 +14,13 @@ fn main() {
     }
     list.push_str("];\n");
     fs::write(PathBuf::from(env::var("OUT_DIR").unwrap()).join("files.rs"), list).unwrap();
-    // The version: the commit it is built from. (install.sh writes it into a file as well, which comes first)
+    // The version: what package.sh says, or else the commit it is built from. (install.sh writes it into a file as well, which
+    // comes first)
+    println!("cargo:rerun-if-env-changed=SANDUX_VERSION");
+    if let Ok(version) = env::var("SANDUX_VERSION") {
+        println!("cargo:rustc-env=SANDUX_VERSION={version}");
+        return;
+    }
     println!("cargo:rerun-if-changed={}", root.join(".git/logs/HEAD").display());
     let commit = Command::new("git").arg("-C").arg(&root).args(["rev-parse", "--short=7", "HEAD"]).output();
     let commit = commit.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
