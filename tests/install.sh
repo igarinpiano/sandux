@@ -35,7 +35,7 @@ check "the installed sandux works and knows its version ($v)" has "$v" "sandux $
 check "help works without anything to run boxes" has "$(PATH=/usr/bin:/bin "$BIN" help 2>&1)" "sandux uninstall"
 check "if it is not on the PATH, it says how to add it" has "$out" 'export PATH="$HOME/.local/bin:$PATH"'
 check "it writes only to .local in the home folder" test "$(ls -A "$HOME")" = .local
-check "only the executable and the licences are installed" test "$(cd "$APP" && find . -type f | sort | tr '\n' ' ')" = "./LICENSE ./NOTICE ./SOURCE ./VERSION ./bin/sandux "
+check "only the executable and the licences are installed" test "$(cd "$APP" && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = "./LICENSE ./NOTICE ./SOURCE ./VERSION ./bin/sandux "
 check "other users cannot change it" test -z "$(find "$APP" ! -type l -perm -0002 -o ! -type l -perm -0020 | head -1)"
 
 echo "### Install again (update)"
