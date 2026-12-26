@@ -26,7 +26,9 @@ for target in $targets; do
 done
 if [ "$name" = sandux-macos ]; then
   lipo -create -output "$dir/sandux" "${built[@]}"
-  codesign --verify "$dir/sandux"       # Apple silicon runs nothing that is not signed (Rust's linker does that)
+  # Apple silicon runs nothing that is not signed. (A signature without a name: it says that the file is whole, not whose it is)
+  codesign --force --sign - "$dir/sandux"
+  codesign --verify --strict --all-architectures --verbose=2 "$dir/sandux"
 else cp "${built[@]}" "$dir/"; fi
 
 cp ../LICENSE ../NOTICE "$dir/"
