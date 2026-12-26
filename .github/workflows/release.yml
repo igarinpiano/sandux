@@ -1,6 +1,6 @@
 name: release
 
-# Builds the executable (cli/) for every system, tries it, and puts it on GitHub Releases.
+# Builds the executable (cli/) for every system, tries it, and puts it on GitHub Releases, where install.sh gets it.
 # Until all of them have passed it is a draft, which only the owner can see, so the latest release is always one that works.
 # (The files go from job to job through that draft: this repository allows no Actions from outside, not even GitHub's own)
 on:
@@ -84,7 +84,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.draft.outputs.tag }}
-        run: gh release upload "$TAG" cli/target/package/sandux-*.tar.gz* --clobber
+        run: |
+          # GitHub cannot always be reached at the first try
+          for i in 1 2 3 4 5; do
+            if gh release upload "$TAG" cli/target/package/sandux-*.tar.gz* --clobber; then exit 0; fi
+            sleep $((i * 10))
+          done
+          exit 1
 
   publish:
     needs: [draft, build]

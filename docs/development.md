@@ -2,51 +2,44 @@
 
 ## 始め方
 
-入れずに、クローンの中の `bin/sandux` をそのまま使えます。
+[Rust](https://rustup.rs)（1.89 以降）が要ります。入れずに、ビルドしたものをそのまま使えます。
 
 ```sh
-git clone https://github.com/igarinpiano/sandux && cd sandux
-bin/sandux build        # イメージを手元で作る
-bin/sandux              # 箱を起動する
+git clone https://github.com/igarinpiano/sandux && cd sandux/cli
+cargo build --release                       # image/ などを変えたときも、もう一度
+target/release/sandux build                 # イメージを手元で作る
+target/release/sandux                       # 箱を起動する
 ```
 
-`bin/sandux` と `install.sh` は、**macOS 標準の古い bash（3.2）でも動く**ように書いています。連想配列や `${x,,}` は使えません。変数のすぐ後ろに英数字以外の文字を続けるときは、`$x、` ではなく `${x}、` と書いてください（macOS の bash は、全角文字まで変数名だと思い込みます。CI で確かめています）。
+`install.sh` と試験は、**macOS 標準の古い bash（3.2）でも動く**ように書いています。連想配列や `${x,,}` は使えません。変数のすぐ後ろに英数字以外の文字を続けるときは、`$x、` ではなく `${x}、` と書いてください（macOS の bash は、全角文字まで変数名だと思い込みます。CI で確かめています）。
 
 コードのコメントと、画面や端末に出る文は英語、README と `docs/` は日本語で書いています（英語版の README は [`README.en.md`](../README.en.md)）。
 
 ## 確かめる
 
 ```sh
-shellcheck -S warning -s bash install.sh bin/sandux tests/*.sh
+(cd cli && cargo test && cargo clippy --all-targets)
+export SANDUX_BIN="$PWD/cli/target/release/sandux"      # 試すもの（フルパス）
+shellcheck -S warning -s bash install.sh tests/*.sh
 tests/diff.sh           # diff / apply（箱なしで動く）
 tests/install.sh        # 入れる・新しくする（使い捨てのホームで試す）
 SANDUX_BACKEND=docker tests/smoke.sh        # 箱の動作（イメージを作ってから）
 SANDUX_BACKEND=docker tests/clipboard.sh    # 画面のコピーと貼り付け（node と Playwright が要る）
-sandux test-net                             # 通信の遮断
+"$SANDUX_BIN" test-net                      # 通信の遮断
 ```
 
 `tests/install.sh --uninstall`、`tests/lan.sh`、`tests/mac/run.sh` は、箱やイメージを消したり、ネットワークの設定やクリップボードを書き換えたりします。先頭の説明を読んでから使ってください。
 
-`SANDUX_BIN` に実行ファイルのフルパスを入れると、同じ試験を [Rust 版](#rust-版)で動かせます。
-
 PR を出すと、CI が Docker（x86_64 / arm64）、Podman、Mac で同じことを確かめます。
 
-## Rust 版
+## 実行ファイル（`cli/`）
 
-`bin/sandux`（bash）を置き換える実行ファイルを [`cli/`](../cli) で作っています。**いま入るのは、まだ bash 版です。**コマンド、表示、終了コード、環境変数、記録の置き場所は同じで、同じ箱をどちらの版でも扱えます。
-
-```sh
-cd cli
-cargo test && cargo clippy --all-targets          # Rust 1.89 以降
-cargo build --release                             # target/release/sandux（image/ などを変えたときも、もう一度）
-cd .. && SANDUX_BIN="$PWD/cli/target/release/sandux" tests/diff.sh
-```
+`sandux` 本体です。前は bash で書いていて、`bin/sandux` はそのころのものです。同じ箱を扱えますが、もう入れません。しばらく様子を見てから消します。
 
 - `cli/package.sh` で、配る形（`cli/target/package/` の `tar.gz`）になります。Linux 用はどのディストリビューションでも動くように musl で静的に、Mac 用は Apple シリコンと Intel を1つにまとめて作ります。中には、使っている部品のライセンスも入ります
 - 箱の材料（`Containerfile`、`image/`、`seccomp/`）は実行ファイルの中に入れてあり、使うときに `~/.local/state/sandux/files-…/` へ広げます。配るのは実行ファイル1つで済みます
 - 箱から来るもの（`cp`、差分、ログ）は、AI が好きに書き換えられます。大きさと時間に上限を付け、端末に出す前に `clean` を通し、`tar` は外のコマンドに任せず自分で広げます
 - `curl` や手元の `tar` は使いません（`sandux update` だけは `install.sh` を動かすので `curl` と bash が要ります）。`git` は `run` / `diff` / `apply` で使います
-- `bin/sandux` を直すときは、`cli/` も同じように直してください。切り替えたら `bin/sandux` は消します
 
 | ファイル | 中身 |
 | --- | --- |
@@ -84,8 +77,8 @@ Docker / Podman では、Chromium のサンドボックス（ユーザー名前�
 ```
 Containerfile              イメージ（Claude Code 以外）
 Containerfile.claude       その上に Claude Code を入れて仕上げる（手元だけで使う）
-bin/sandux                 起動用スクリプト（のちに cli/ に置き換える）
-cli/                       Rust 版（作っているところ）
+cli/                       sandux 本体（Rust）
+bin/sandux                 前の bash 版（そのうち消す）
 install.sh                 入れる・新しくする（消すのは sandux uninstall）
 seccomp/chromium.json      Docker / Podman で使う seccomp プロファイル（Docker の既定を元にしたもの）
 image/sandux/entrypoint    箱の最初のプロセス（ファイアウォール → プロキシ → 権限を捨てる）
@@ -134,12 +127,12 @@ tests/lan.sh               グローバルアドレスを持つ家庭内LANの�
 | 何を | どうやって |
 | --- | --- |
 | Chromium などの Debian のパッケージ、Node.js、Claude Code、Playwright CLI、mise、GitHub CLI | 固定せず、毎週の自動ビルドがそのたびに新しくする。試験に通らなければ配らない |
-| 土台の Debian、試験で使う Playwright、Rust 版が使う部品（crate）、GitHub Actions | 固定していて、[Dependabot](../.github/dependabot.yml) が毎週 PR で知らせる。CI に通ったものをマージする |
+| 土台の Debian、試験で使う Playwright、実行ファイルが使う部品（crate）、GitHub Actions | 固定していて、[Dependabot](../.github/dependabot.yml) が毎週 PR で知らせる。CI に通ったものをマージする |
 
 Dependabot は、`FROM` に直に書いた版だけを読みます。`ARG` で渡す形にすると見つけられません。
 
 ## これから
 
-- `install.sh` が入れるものを [Rust 版](#rust-版)に切り替える（入れ方とコマンドは変えない）
+- 前の bash 版（`bin/sandux`）を消し、CI をまとめる
 - Windows の PowerShell から使えるようにする（WSL を開かずに。Windows 標準の `wslc` を使う）
 - ディスク・通信量・ログ容量の上限
