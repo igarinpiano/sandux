@@ -1,5 +1,5 @@
 name: look
-# Temporary: after which step can the Intel Mac no longer look up api.github.com?
+# Temporary: why can the Intel Mac not look up api.github.com at the end of release.yml?
 on:
   push:
     branches: [claude/wonderful-planck-09k8kv]
@@ -10,45 +10,42 @@ defaults:
     shell: bash
 env:
   GH_REPO: ${{ github.repository }}
-  GH_TOKEN: ${{ github.token }}
   SHA: ${{ github.sha }}
 jobs:
-  steps:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [as-released, as-released-2, package-only, tests-only]
     runs-on: macos-15-intel
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       SANDUX_BACKEND: docker
+      WHAT: ${{ matrix.what }}
     steps:
       - name: checkout
         run: |
           git init -q --object-format=sha256 .
           git fetch -q --depth=1 "https://github.com/$GH_REPO" "$SHA"
           git checkout -q FETCH_HEAD
-          cat > "$RUNNER_TEMP/probe" <<'P'
-          #!/bin/bash
-          echo "=== $1 $(date +%T)"
-          t=$SECONDS; gh api rate_limit --jq '"gh ok"' 2>&1 | head -1; echo "gh: $((SECONDS - t)) s"
-          for h in api.github.com github.com uploads.github.com static.crates.io; do
-            t=$SECONDS; echo "$h: $(curl -sS -o /dev/null --max-time 20 -w '%{http_code} at %{remote_ip}, looked up in %{time_namelookup}' "https://$h/" 2>&1 | tr '\n' ' ') ($((SECONDS - t)) s)"
-          done
-          P
-          chmod +x "$RUNNER_TEMP/probe"
-          "$RUNNER_TEMP/probe" start; which gh; scutil --dns | sed -n 1,14p; cat /etc/resolv.conf | grep -v '^#'; grep -v '^#' /etc/hosts
       - name: package
+        if: matrix.what != 'tests-only'
         run: |
-          cli/package.sh >/dev/null 2>&1; "$RUNNER_TEMP/probe" "after package"
-          echo "SANDUX_BIN=$PWD/cli/target/package/sandux-macos/sandux" >> "$GITHUB_ENV"
-      - name: tests
+          cli/package.sh
+          mkdir "$RUNNER_TEMP/try" && tar -xzf cli/target/package/sandux-*.tar.gz -C "$RUNNER_TEMP/try" --strip-components=1
+          echo "SANDUX_BIN=$RUNNER_TEMP/try/sandux" >> "$GITHUB_ENV"
+      - name: tests without boxes
+        if: matrix.what != 'package-only'
+        run: tests/diff.sh && tests/faults.sh && tests/cp.sh && tests/install.sh
+      - name: look
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          for t in diff cp install faults; do tests/$t.sh | tail -1; "$RUNNER_TEMP/probe" "after $t"; done
-      - name: later
-        run: |
-          "$RUNNER_TEMP/probe" "in the next step"; dscacheutil -q host -a name api.github.com
-          ns=$(awk '$1 == "nameserver" {print $2; exit}' /etc/resolv.conf); dig +time=3 +tries=1 api.github.com "@$ns" | sed -n 1,20p
-          ps -axo pid,etime,command | grep -v 'System\|/usr/libexec\|/usr/sbin' | cut -c1-150 | tail -25
-  waiting:
-    runs-on: macos-15-intel
-    timeout-minutes: 12
-    steps:
-      - run: |
-          for i in 1 2 3 4 5 6 7 8 9 10; do t=$SECONDS; echo "$(date +%T) $(gh api rate_limit --jq '"gh ok"' 2>&1 | head -1) ($((SECONDS - t)) s)"; sleep 30; done
+          echo "=== $WHAT"
+          for i in 1 2 3 4 5 6; do
+            t=$SECONDS; r="$(gh api rate_limit --jq '"gh ok"' 2>&1 | head -1)"; echo "try $i $(date +%T): $r ($((SECONDS - t)) s)"
+            t=$SECONDS; r="$(curl -sS -o /dev/null --max-time 40 -w '%{http_code} looked up in %{time_namelookup}' "https://www.example$i.com/" 2>&1 | tr '\n' ' ')"; echo "   a new name: $r ($((SECONDS - t)) s)"
+            [ "$i" != 1 ] || { ns=$(awk '$1 == "nameserver" {print $2; exit}' /etc/resolv.conf); dig +short +time=3 +tries=1 api.github.com "@$ns"; pgrep -fl __follow | wc -l; }
+            sleep 5
+          done
+          log show --last 5m --predicate 'process == "mDNSResponder"' --style compact 2>/dev/null | grep -i 'api.github\|timeout\|unresponsive\|penal' | tail -15
