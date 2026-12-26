@@ -50,7 +50,7 @@ jobs:
         run: wsl -d Ubuntu-24.04 -u root -- bash /src/tests/wsl.sh setup
       - name: tests
         run: wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh test
-      # The Rust version (cli/), which is to replace bin/sandux
+      # The Rust version (cli/), which install.sh installs
       - name: tests of the Rust version
         run: wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh rust
       - name: from Windows
@@ -118,7 +118,7 @@ jobs:
         run: bin/sandux build
       - name: tests
         run: /bin/bash tests/basic.sh
-      # The Rust version (cli/), which is to replace bin/sandux
+      # The Rust version (cli/), which install.sh installs
       - name: tests of the Rust version
         if: always()
         run: |

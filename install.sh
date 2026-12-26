@@ -2,14 +2,14 @@
 # Installs sandux. To update: sandux update (or run this again). To remove: sandux uninstall
 #
 #   curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
-#   From a clone:  ./install.sh
+#   From a clone:  ./install.sh      (builds it, which needs Rust)
+#
+# The first gets the executable from https://github.com/igarinpiano/sandux/releases (SANDUX_REF=20270101-0123abc for that one
+# instead of the latest).
 #
 # What it puts where (no admin rights, and your shell settings are not touched):
 #   ~/.local/share/sandux/     sandux itself
 #   ~/.local/bin/sandux        the entry point (a link to it)
-#
-# When sandux becomes a Rust executable, this URL and ~/.local/bin/sandux are to stay the same;
-# only what is downloaded (fetch) and what is inside should change.
 #
 # Written to work with bash 3.2, the one that ships with macOS.
 set -euo pipefail
@@ -18,6 +18,8 @@ REPO="igarinpiano/sandux"
 APP="${XDG_DATA_HOME:-$HOME/.local/share}/sandux"
 BIN="$HOME/.local/bin"
 work=""
+got=""
+self="${BASH_SOURCE[0]:-}"      # empty with curl | bash (but only here: in a function it would be "main")
 
 die() { echo "sandux: $*" >&2; exit 1; }
 cleanup() {
@@ -27,38 +29,61 @@ cleanup() {
   rm -rf "$work"
 }
 
-# Put only what sandux needs into $work/app; write the version (commit) to VERSION and where it came from to SOURCE
+# Put sandux into $work/app: bin/sandux, the licences, its version (a commit) in VERSION, and where it came from in SOURCE
 # (sandux update gets the new version from the same place)
 fetch() {
-  local here="" src version="" origin=web f
-  # Empty with curl | bash, since this does not run from a file
-  [ -z "${BASH_SOURCE[0]:-}" ] || here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  if [ -n "$here" ] && [ -f "$here/bin/sandux" ] && [ -f "$here/Containerfile" ]; then
-    src="$here"; origin="$here"
-    # safe.directory: to read the version even from a clone owned by another user (a shared folder, say)
-    if version="$(git -c safe.directory='*' -C "$src" rev-parse --short=7 HEAD 2>/dev/null)"; then
-      [ -z "$(git -c safe.directory='*' -C "$src" status --porcelain 2>/dev/null)" ] || version="$version-modified"
-    fi
-  else
-    local ref="${SANDUX_REF:-main}"
-    case "$ref" in *[!A-Za-z0-9._/-]*|*..*) die "bad SANDUX_REF: $ref" ;; esac
-    echo "sandux: downloading $ref"
-    curl -fsSL --proto '=https' -o "$work/src.tgz" "https://github.com/$REPO/archive/$ref.tar.gz" ||
-      die "could not download it. Check the network and try again"
-    mkdir "$work/src"
-    tar -xzf "$work/src.tgz" -C "$work/src" --strip-components=1
-    src="$work/src"
-    # The tar that GitHub makes starts with the commit id
-    version="$(gzip -dc "$work/src.tgz" 2>/dev/null | head -c 2048 | LC_ALL=C tr -c '0-9a-z=' '\n' |
-      sed -n 's/^comment=\([0-9a-f]\{7\}\).*/\1/p' | head -n 1 || true)"
-  fi
-  mkdir "$work/app"
-  for f in bin image seccomp Containerfile Containerfile.claude .dockerignore README.md LICENSE NOTICE; do
-    cp -R "$src/$f" "$work/app/"
-  done
-  echo "${version:-unknown}" > "$work/app/VERSION"
+  local here="" origin=web version
+  [ -z "$self" ] || here="$(cd "$(dirname "$self")" && pwd)"
+  mkdir -p "$work/app/bin"
+  if [ -n "$here" ] && [ -f "$here/cli/Cargo.toml" ] && [ -f "$here/Containerfile" ]; then
+    origin="$here"; build "$here"
+  else download; fi
+  version="$("$work/app/bin/sandux" version)" || die "what was ${got:-downloaded} does not run on this system. Nothing was changed"
+  echo "${version#sandux }" > "$work/app/VERSION"
   echo "$origin" > "$work/app/SOURCE"
   chmod -R u+rwX,go-w "$work/app"
+}
+
+download() {
+  local name where f
+  case "$(uname -s) $(uname -m)" in
+    Darwin\ *) name=sandux-macos ;;
+    "Linux x86_64"|"Linux aarch64") name="sandux-linux-$(uname -m)" ;;
+    *) die "there is no ready-made sandux for this system ($(uname -s) $(uname -m)).
+  With Rust, it can be built from a clone of https://github.com/$REPO" ;;
+  esac
+  case "${SANDUX_REF:-}" in
+    '') where=releases/latest/download; echo "sandux: downloading the latest release" ;;
+    *[!A-Za-z0-9._-]*|*..*) die "bad SANDUX_REF: $SANDUX_REF" ;;
+    *) where="releases/download/$SANDUX_REF"; echo "sandux: downloading $SANDUX_REF" ;;
+  esac
+  for f in "$name.tar.gz" "$name.tar.gz.sha256"; do
+    curl -fsSL --proto '=https' -o "$work/$f" "https://github.com/$REPO/$where/$f" ||
+      die "could not download it. Check the network and try again"
+  done
+  # Linux has the first, macOS the second
+  (cd "$work" && { sha256sum -c "$f" || shasum -a 256 -c "$f"; }) >/dev/null 2>&1 ||
+    die "what was downloaded is broken. Nothing was changed; try again"
+  tar -xzf "$work/$name.tar.gz" -C "$work/app" --strip-components=1
+  mv "$work/app/sandux" "$work/app/bin/"
+}
+
+build() {  # build CLONE
+  local src="$1" target="${CARGO_TARGET_DIR:-$1/cli/target}" version
+  command -v cargo >/dev/null 2>&1 || die "building sandux from a clone needs Rust (https://rustup.rs).
+  To install the ready-made one instead, run this:
+    curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash"
+  # safe.directory: to read the version even from a clone owned by another user (a shared folder, say)
+  if version="$(git -c safe.directory='*' -C "$src" rev-parse --short=7 HEAD 2>/dev/null)"; then
+    [ -z "$(git -c safe.directory='*' -C "$src" status --porcelain 2>/dev/null)" ] || version="$version-modified"
+  fi
+  [ -n "${CARGO_TARGET_DIR:-}" ] || [ -w "$src/cli" ] || target="$work/target"
+  echo "sandux: building it from $src"
+  got=built
+  (cd "$src/cli" && SANDUX_VERSION="${version:-unknown}" CARGO_TARGET_DIR="$target" cargo build --release --locked --quiet) ||
+    die "could not build it. Nothing was changed"
+  cp "$target/release/sandux" "$work/app/bin/"
+  cp "$src/LICENSE" "$src/NOTICE" "$work/app/"
 }
 
 next_steps() {
@@ -111,7 +136,7 @@ main() {
   trap 'exit 130' INT TERM HUP
   fetch
   local new old=""
-  new="$("$work/app/bin/sandux" version)" || die "what was downloaded is broken. The old version is still in place"
+  new="sandux $(cat "$work/app/VERSION")"
   # Swap everything at once when it is all there (if this stops halfway, the old version still works)
   if [ -d "$APP" ]; then
     old="$(cat "$APP/VERSION")"

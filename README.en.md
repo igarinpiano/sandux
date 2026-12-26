@@ -43,7 +43,7 @@ On Windows, run all the commands below inside Ubuntu. The screen opens in your W
 curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
 ```
 
-To read it before running it, open [`install.sh`](install.sh), or clone the repository and run `./install.sh`.
+To read it before running it, open [`install.sh`](install.sh). It installs a single executable from the [releases](https://github.com/igarinpiano/sandux/releases). To build it yourself, clone the repository and run `./install.sh` (this needs Rust).
 
 If `~/.local/bin` is not on your `PATH`, the installer prints a line to run. Run it, then open a new terminal.
 
@@ -104,7 +104,7 @@ How the isolation works, and where it stops, is described in [the security notes
 
 ## Status
 
-This is early-stage software developed by one person. Commands and stored data may change. It is written in Bash today and is planned to move to Rust, keeping the same installer and commands.
+This is early-stage software developed by one person. Commands and stored data may change.
 
 Please report bugs and ideas in [Issues](https://github.com/igarinpiano/sandux/issues). **Do not report vulnerabilities in public issues**; use the private form described in [SECURITY.md](SECURITY.md). To work on Sandux itself, see the [development notes](docs/development.md) (in Japanese).
 

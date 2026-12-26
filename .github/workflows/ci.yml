@@ -22,7 +22,7 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
-      - run: shellcheck -S warning -s bash install.sh bin/sandux image/sandux/{agent-run,allowlist,desktop-control,entrypoint,export,firewall,nettest,open-browser,open-url,prepare,proxy-errors,session} tests/*.sh
+      - run: shellcheck -S warning -s bash install.sh bin/sandux cli/package.sh image/sandux/{agent-run,allowlist,desktop-control,entrypoint,export,firewall,nettest,open-browser,open-url,prepare,proxy-errors,session} tests/*.sh
       # Right after a variable, macOS's bash takes non-ASCII characters for part of its name (write "${x}" rather than "$x" there)
       - name: variables next to non-ASCII text
         run: |
@@ -38,8 +38,6 @@ jobs:
         run: tests/faults.sh
       - name: test of copying files
         run: tests/cp.sh
-      - name: install test
-        run: tests/install.sh
 
   image:
     runs-on: ubuntu-24.04
@@ -89,14 +87,6 @@ jobs:
           sudo install -m 0644 daemon.json /etc/docker/daemon.json
           sudo systemctl restart docker
           sudo tests/lan.sh 2>&1 | tee lan.log
-      # This really deletes boxes and images, so run it after all the other tests
-      - name: install and uninstall test
-        if: always()
-        env:
-          SANDUX_BACKEND: docker
-        run: |
-          set -o pipefail
-          tests/install.sh --uninstall 2>&1 | tee install.log
       - name: summary
         if: always()
         run: |
@@ -147,14 +137,6 @@ jobs:
         run: |
           set -o pipefail
           SANDUX_NO_OPEN=1 bin/sandux test-net 2>&1 | tee podman-nettest.log
-      # This really deletes boxes and images, so run it after all the other tests
-      - name: install and uninstall test
-        if: always()
-        env:
-          SANDUX_BACKEND: podman
-        run: |
-          set -o pipefail
-          tests/install.sh --uninstall 2>&1 | tee podman-install.log
       - name: summary
         if: always()
         run: |
@@ -172,7 +154,7 @@ jobs:
             done
           fi
 
-  # The Rust version (cli/), which is to replace bin/sandux. The same tests, with it in place of bin/sandux
+  # The Rust version (cli/), which install.sh installs. The same tests, with it in place of bin/sandux
   rust:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -207,6 +189,12 @@ jobs:
           mkdir "$RUNNER_TEMP/try" && tar -xzf cli/target/package/sandux-*.tar.gz -C "$RUNNER_TEMP/try" --strip-components=1
           export SANDUX_BIN="$RUNNER_TEMP/try/sandux"
           tests/diff.sh && tests/faults.sh && tests/cp.sh && tests/install.sh
+      - name: install the latest release, as users do
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir "$RUNNER_TEMP/home"; export HOME="$RUNNER_TEMP/home"
+          for i in 1 2 3; do if /bin/bash < install.sh; then break; fi; sleep $((i * 10)); done
+          "$HOME/.local/bin/sandux" version
 
   rust-boxes:
     runs-on: ubuntu-24.04

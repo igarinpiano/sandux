@@ -29,8 +29,6 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
-      - name: install test
-        run: SANDUX_TEST_BASH=/bin/bash /bin/bash tests/install.sh
       - name: diff / apply test
         if: ${{ !cancelled() }}
         run: /bin/bash tests/diff.sh
@@ -41,7 +39,7 @@ jobs:
       - name: test of copying files
         if: ${{ !cancelled() }}
         run: SANDUX_TEST_BASH=/bin/bash /bin/bash tests/cp.sh
-      # The Rust version (cli/), which is to replace bin/sandux
+      # The Rust version (cli/), which install.sh installs
       - name: Rust version
         if: ${{ !cancelled() }}
         timeout-minutes: 8
@@ -49,6 +47,12 @@ jobs:
           (cd cli && cargo test --locked)
           # What is put on GitHub Releases (release.yml), for both kinds of Mac
           cli/package.sh
-          export SANDUX_BIN="$PWD/cli/target/package/sandux-macos/sandux"
+          export SANDUX_BIN="$PWD/cli/target/package/sandux-macos/sandux" SANDUX_TEST_BASH=/bin/bash
           lipo -archs "$SANDUX_BIN"
           bad=0; for t in diff faults cp install; do /bin/bash "tests/$t.sh" || bad=1; done; exit $bad
+      - name: install the latest release, as users do
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir "$RUNNER_TEMP/home"; export HOME="$RUNNER_TEMP/home"
+          for i in 1 2 3; do if /bin/bash < install.sh; then break; fi; sleep $((i * 10)); done
+          "$HOME/.local/bin/sandux" version

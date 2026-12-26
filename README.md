@@ -41,7 +41,7 @@ Windows では、以下のコマンドをすべて Ubuntu の中で実行しま�
 curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
 ```
 
-実行する前に中身を見たいときは、[`install.sh`](install.sh) を開くか、クローンして `./install.sh` を実行してください。
+実行する前に中身を見たいときは、[`install.sh`](install.sh) を開いてください。入るのは [Releases](https://github.com/igarinpiano/sandux/releases) にある実行ファイル1つです。自分でビルドするなら、クローンして `./install.sh` を実行します（Rust が要ります）。
 
 「is not on your PATH」と出たら、表示された1行を実行して、ターミナルを開き直してください。
 
@@ -100,7 +100,7 @@ sandux apply                                            # 確かめてから取�
 
 ## いまの状態
 
-個人が開発している、早い段階のソフトウェアです。使い方や保存の形式は、これから変わることがあります。いまは bash で書いていて、のちに Rust に置き換える予定です（入れ方とコマンドは変えません）。
+個人が開発している、早い段階のソフトウェアです。使い方や保存の形式は、これから変わることがあります。
 
 不具合や提案は [Issues](https://github.com/igarinpiano/sandux/issues) へ、**脆弱性は公開の Issue に書かず**、[SECURITY.md](SECURITY.md) の方法で知らせてください。開発の始め方は [開発](docs/development.md) にあります。
 
