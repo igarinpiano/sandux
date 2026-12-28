@@ -10,4 +10,5 @@ without `sudo`, so there is no `apt install`.
   public website can be reached.
 - **Languages**: Node.js, Python (use a venv) and a C/C++ compiler are here. Get others with `mise use -g`.
 - **Git**: there is no `ssh`. `git@github.com:` addresses go over HTTPS by themselves.
-- **Files**: the work goes on in `/work`. The user can copy files out with `sandux cp`.
+- **Files**: the work goes on in `/work`. The user can copy files in and out with `sandux cp`. What they download in the
+  browser themselves is in `~/Downloads`.

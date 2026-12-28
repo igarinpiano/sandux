@@ -140,7 +140,8 @@ RUN chmod 0755 /usr/local/lib/sandux/* \
 
 # Turn off Claude Code's own updates (/usr/local belongs to root; it is updated by rebuilding the image)
 # Playwright CLI uses Debian's chromium, with the sandbox left on. PROXIED_LOOPBACK: let the browser open localhost in
-# dev mode too (Playwright sends even that through the proxy, which refuses it), to look at a web app made in the box
+# dev mode too (Playwright sends even that through the proxy, which refuses it), to look at a web app made in the box.
+# INIT_PAGE: lets a person open and download files in it as well
 # GitHub CLI: no update notices (it cannot update itself here), and no telemetry
 # XDG_..., DESKTOP_SESSION: which desktop this is. A login screen would set these, but there is none
 ENV DISABLE_AUTOUPDATER=1 \
@@ -155,6 +156,7 @@ ENV DISABLE_AUTOUPDATER=1 \
     PLAYWRIGHT_MCP_EXECUTABLE_PATH=/usr/bin/chromium \
     PLAYWRIGHT_MCP_SANDBOX=true \
     PLAYWRIGHT_MCP_HEADLESS=false \
+    PLAYWRIGHT_MCP_INIT_PAGE=/usr/local/lib/sandux/browser-files.js \
     BROWSER=/usr/local/lib/sandux/open-url \
     DISPLAY=:1
 

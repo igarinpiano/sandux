@@ -95,6 +95,7 @@ image/sandux/make-seccomp  vsock などを止める seccomp フィルターを�
 image/sandux/desktop       Claude Code が画面を見て操作するための道具（MCP サーバー）
 image/sandux/desktop-control  画面の操作の表示と Stop ボタン（タスクバー）
 image/sandux/open-url      箱の中から URL を開くときに通す（Claude と GitHub のログインは箱で開かない）
+image/sandux/browser-files.js  箱のブラウザで、人もファイルを開いたりダウンロードしたりできるようにする（Playwright に読ませる）
 image/sandux/open-browser  タスクバーの「Browser」。ブラウザを前に出すか、閉じていれば開く
 image/novnc/               画面（noVNC）に足すコピーと貼り付けのキー
 image/etc/                 許可リストと、Chromium・窓の配置（openbox）・タスクバー（tint2）の設定
@@ -107,6 +108,7 @@ tests/install.sh           入れる・新しくする・消すの確認（使�
 tests/diff.sh              diff / apply の確認（箱なしで動く）
 tests/page.py              箱なしの試験で、箱の画面のページの代わりをする
 tests/cp.sh                cp の確認（細工したものを箱が返す場面も。箱なしで動く）
+tests/browser.sh           箱のブラウザで、人がファイルを選ぶ・ダウンロードする（smoke.sh から呼ぶ）
 tests/faults.sh            Docker が一瞬答えない、同じ名前で同時に起動する、などの確認（箱なしで動く）
 tests/runner-dns.sh        GitHub の一部の機械の DNS に合わせる（CI の Podman 用）
 tests/proxy.py             許可リスト付きプロキシの確認（箱なしで動く）

@@ -136,6 +136,8 @@ for mode in dev research; do
     if [ "$mode" = dev ]; then      # the tools with which Claude Code uses the desktop
       out=$(timeout 120 "$here/tests/desktop.py" "$CLI" "$box" 2>&1); printf '%s\n' "$out"
       printf '%s\n' "$out" | has '^== NG: 0$' || ng "$mode: the desktop tools do not work (see above)"
+      out=$(timeout 120 "$here/tests/browser.sh" "$CLI" "$box" 2>&1); printf '%s\n' "$out"
+      printf '%s\n' "$out" | has '^== NG: 0$' || ng "$mode: a person cannot use files in the browser (see above)"
     fi
   else
     ng "$mode: Chromium cannot open it: $(printf '%s' "$r" | grep -v -e 'temporary directories' -e '^\s*$' -e '^###' | head -4 | tr '\n' ' ' | cut -c1-600)"
