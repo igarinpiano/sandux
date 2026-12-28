@@ -4,8 +4,7 @@
 # Prints the results as "OK/NG ..." lines. Exits with 1 if there is any NG
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-B="${SANDUX_TEST_BASH:-bash}"       # to try an old bash
-S="${SANDUX_BIN:-$here/bin/sandux}"   # SANDUX_BIN: to try the Rust version (its full path)
+S="${SANDUX_BIN:-$here/cli/target/release/sandux}"; [ -x "$S" ] || { echo "there is no $S (see docs/development.md)"; exit 2; }
 t="$(mktemp -d)"
 trap 'pkill -f "$t" 2>/dev/null; rm -rf "$t"' EXIT
 export HOME="$t/home" SANDUX_BACKEND=docker SANDUX_NO_OPEN=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -16,7 +15,7 @@ ok() { echo "OK    $*"; }
 ng() { echo "NG    $*"; fails=$((fails + 1)); }
 check() { local n="$1"; shift; if "$@"; then ok "$n"; else ng "$n"; [ ! -f "$F/out" ] || tail -4 "$F/out" | sed 's/^/      /'; fi; }
 
-sandux() { if [ -n "${SANDUX_BIN:-}" ]; then "$S" "$@"; else "$B" "$S" "$@"; fi; }
+sandux() { "$S" "$@"; }
 
 # The made-up docker. The files in $F say what happens: up (a box is there), hiccup (the next query fails),
 # error (what docker run says when it fails), slow (docker run takes a while), forever (the work in the box never ends),
@@ -130,13 +129,7 @@ while time.time() < limit:
     time.sleep(0.1)
 os.kill(pid, 9); print("it did not end")
 P
-typed() {
-  local a args=()
-  for a; do
-    if [ "$a" != SANDUX ]; then args+=("$a"); elif [ -n "${SANDUX_BIN:-}" ]; then args+=("$S"); else args+=("$B" "$S"); fi
-  done
-  python3 "$t/typed.py" "${args[@]}"
-}
+typed() { python3 "$t/typed.py" "${@/#SANDUX/$S}"; }
 status() { cat "$XDG_STATE_HOME"/sandux/runs/*/status; }
 fresh stop; touch "$F/forever"; rc=$(typed "is working in" ^C -- SANDUX run --repo "$repo" --command x)
 check "Ctrl-C during a run stops the work and takes what is there" test "$rc $(status)" = "0 interrupted" -a ! -e "$F/up"
@@ -156,7 +149,7 @@ fresh old; touch "$F/old"; sandux start --name old > "$F/out" 2>&1; sandux allow
 check "allow says how to get a box that can do it" test $rc != 0 -a -n "$(grep 'sandux pull, and sandux reset old' "$F/out")"
 mkdir "$t/net"; printf '#!/bin/sh\ncase "$*" in *"$ANSWERS"*) exit 0;; esac; exit 124\n' > "$t/net/timeout"
 printf '#!/bin/sh\necho default via fe80::1\n' > "$t/net/ip"; printf '#!/bin/sh\n' > "$t/net/getent"; chmod +x "$t/net"/*
-nettest() { ANSWERS="$1" PATH="$t/net:$PATH" "$B" "$here/image/sandux/nettest" --mode "$2" --open 192.0.2.1:80 --open '[2001:db8::1]:80' > "$F/out" 2>&1; }
+nettest() { ANSWERS="$1" PATH="$t/net:$PATH" bash "$here/image/sandux/nettest" --mode "$2" --open 192.0.2.1:80 --open '[2001:db8::1]:80' > "$F/out" 2>&1; }
 nettest 192.0.2.1 none; rc=$?
 check "test-net, without the firewall: an IPv6 address that does not answer is not held against it" test $rc = 0 -a -n "$(grep '^SKIP .*2001:db8::1' "$F/out")"
 nettest 2001:db8::1 none; rc=$?
@@ -183,15 +176,6 @@ chmod +x "$t/wsl/ipconfig.exe"
 fresh wsl; WSL_DISTRO_NAME=Ubuntu PATH="$t/wsl:$PATH" sandux start --name wsl > "$F/out" 2>&1
 all="$(sed -n 's/^run .*SANDUX_HOST_ADDRS=\([^-]*\) --.*/\1/p' "$F/calls")"
 check "in WSL, those of Windows are blocked too ($all)" test -n "$(echo " $all" | grep ' 2001:db8:1:2:3:4:5:6/48 ' | grep ' 203.0.113.77/32 ' | grep ' 203.0.113.1/32 ')" -a -z "$(echo "$all" | grep '255\.\|fe80')"
-if [ -z "${SANDUX_BIN:-}" ]; then     # the Rust version asks the system itself, not ifconfig
-  sed -n '/^host_nets() {/,/^}/p; /^in_wsl() {/p; /^windows_program() {/,/^}/p' "$S" > "$t/host_nets.sh"; mkdir "$t/busybox"
-  printf '#!/bin/sh\necho "eth0  Link encap:Ethernet"\necho "  inet addr:203.0.113.9  Bcast:203.0.113.255  Mask:255.255.255.0"\necho "  inet6 addr: 2001:db8::1/64 Scope:Global"\n' > "$t/busybox/ifconfig"
-  chmod +x "$t/busybox/ifconfig"
-  out="$(PATH="$t/busybox:$PATH" "$B" -c '. "$1"; host_nets' - "$t/host_nets.sh")"
-  check "nothing broken comes out of BusyBox, which writes them differently ($out)" test -z "$(printf '%s' "$out" | grep 'addr')"
-  own="$(WSL_DISTRO_NAME=Ubuntu PATH="$t/wsl:$PATH" "$B" -c '. "$1"; host_nets own' - "$t/host_nets.sh")"
-  check "but those of Windows are not taken for addresses of Linux ($own)" test -z "$(echo "$own" | grep '203\.\|2001:db8:1:')"
-fi
 
 F="$follow"; rest=$((14 - SECONDS + since)); [ $rest -le 0 ] || sleep $rest
 watched() { pgrep -f "$S (start --name follow|__follow sandux-follow)" >/dev/null; }

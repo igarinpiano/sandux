@@ -5,7 +5,7 @@ name: platforms
 on:
   workflow_dispatch:
   pull_request:
-    paths: ["bin/sandux", "cli/**", "install.sh", "image/sandux/entrypoint", "image/sandux/firewall", "image/sandux/nettest",
+    paths: ["cli/**", "install.sh", "image/sandux/entrypoint", "image/sandux/firewall", "image/sandux/nettest",
             "tests/basic.sh", "tests/wsl.sh", ".github/workflows/platforms.yml"]
 
 permissions:
@@ -50,37 +50,28 @@ jobs:
         run: wsl -d Ubuntu-24.04 -u root -- bash /src/tests/wsl.sh setup
       - name: tests
         run: wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh test
-      # The Rust version (cli/), which install.sh installs
-      - name: tests of the Rust version
-        run: wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh rust
       - name: from Windows
         run: |
           $ng = 0
-          foreach ($version in '', 'rust') {
-            "### $(if ($version) { 'The Rust version' } else { 'bin/sandux' })"
-            # A browser that is already running takes the address over, and then no process shows it. So close the one from before
-            Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-            foreach ($i in 1..10) { if (-not (Get-Process msedge -ErrorAction SilentlyContinue)) { break }; Start-Sleep 1 }
-            $out = wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh screen $version
-            $out
-            $url = ($out | Select-String '^screen (.*)').Matches[0].Groups[1].Value
-            $blocked = ($out | Select-String '^blocked (.*)').Matches[0].Groups[1].Value
-            $page = Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 $url
-            if ($page.Content -match 'noVNC') { "OK    the screen can be reached from Windows ($($page.StatusCode))" } else { "NG    another page answers"; $ng++ }
-            $mine = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127|169\.254)\.' } | ForEach-Object IPAddress
-            foreach ($a in $mine) {
-              if (" $blocked " -match " $([regex]::Escape($a))/") { "OK    the box is kept from Windows at $a" } else { "NG    the box is not kept from Windows at $a"; $ng++ }
-            }
-            # (The address is a different one every time)
-            $opened = $null
-            foreach ($i in 1..20) {
-              $opened = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match [regex]::Escape($url) -and $_.Name -notmatch 'wsl|pwsh|powershell|bash|rundll32' } | Select-Object -First 1
-              if ($opened) { break }; Start-Sleep 1
-            }
-            if ($opened) { "OK    the screen opened in $($opened.Name), with its whole address" } else {
-              "NG    the screen did not open in a browser on Windows"; $ng++
-              Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedge|rundll32' } | ForEach-Object { "      $($_.Name)  $($_.CommandLine)" }
-            }
+          $out = wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh screen
+          $out
+          $url = ($out | Select-String '^screen (.*)').Matches[0].Groups[1].Value
+          $blocked = ($out | Select-String '^blocked (.*)').Matches[0].Groups[1].Value
+          $page = Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 $url
+          if ($page.Content -match 'noVNC') { "OK    the screen can be reached from Windows ($($page.StatusCode))" } else { "NG    another page answers"; $ng++ }
+          $mine = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127|169\.254)\.' } | ForEach-Object IPAddress
+          foreach ($a in $mine) {
+            if (" $blocked " -match " $([regex]::Escape($a))/") { "OK    the box is kept from Windows at $a" } else { "NG    the box is not kept from Windows at $a"; $ng++ }
+          }
+          # (The address is a different one every time)
+          $opened = $null
+          foreach ($i in 1..20) {
+            $opened = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match [regex]::Escape($url) -and $_.Name -notmatch 'wsl|pwsh|powershell|bash|rundll32' } | Select-Object -First 1
+            if ($opened) { break }; Start-Sleep 1
+          }
+          if ($opened) { "OK    the screen opened in $($opened.Name), with its whole address" } else {
+            "NG    the screen did not open in a browser on Windows"; $ng++
+            Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedge|rundll32' } | ForEach-Object { "      $($_.Name)  $($_.CommandLine)" }
           }
           if ($ng) { exit 1 }
 
@@ -115,12 +106,8 @@ jobs:
           colima start --cpu 3 --memory 8 --disk 40
           docker info --format '{{.NCPU}} CPUs, {{.MemTotal}} bytes, {{.KernelVersion}}'
       - name: build
-        run: bin/sandux build
-      - name: tests
-        run: /bin/bash tests/basic.sh
-      # The Rust version (cli/), which install.sh installs
-      - name: tests of the Rust version
-        if: always()
         run: |
           (cd cli && cargo build --release --locked)
-          SANDUX_BIN="$PWD/cli/target/release/sandux" /bin/bash tests/basic.sh
+          cli/target/release/sandux build
+      - name: tests
+        run: /bin/bash tests/basic.sh

@@ -100,6 +100,6 @@ setpriv --reuid=sandux-web --regid=sandux-web --clear-groups "${drop[@]}" \
 
 # --- 4. Drop the privileges and switch to agent
 #   (the environment is set before that, so that agent never sees the addresses of the host's network in it)
-#   Processes that come in later with exec get the same treatment from ctr_agent in bin/sandux
+#   Processes that come in later with exec get the same treatment from agent() in cli/src/engine.rs
 exec /usr/bin/env -u SANDUX_HOST_ADDRS HOME=/home/agent USER=agent LOGNAME=agent SANDUX_MODE="$mode" "${proxy_env[@]}" \
   setpriv --reuid=agent --regid=agent --init-groups "${drop[@]}" -- /usr/bin/tini -s -- /usr/local/lib/sandux/session

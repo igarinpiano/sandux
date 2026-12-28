@@ -6,7 +6,7 @@
 #           + a small desktop (TigerVNC + openbox + xterm), seen through noVNC
 #
 # Claude Code is not in here. It may not be freely redistributed, so it is left out of the published image (ghcr.io),
-# and Containerfile.claude adds it from npm on the user's own machine (done by pull and build in bin/sandux)
+# and Containerfile.claude adds it from npm on the user's own machine (done by sandux pull and sandux build)
 #
 # Node.js comes from the official image (Debian's is old). It becomes the newest version whenever the image is rebuilt.
 # To stay on long-term support, change current to lts

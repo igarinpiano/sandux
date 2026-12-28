@@ -4,7 +4,7 @@
 #   ~/.sandux-run/command  a shell command to run instead (for testing and so on)
 #   ~/.sandux-run/env      SANDUX_PERMISSION_MODE / SANDUX_BUDGET_USD
 # Files put into ~/out are handed to the user as they are, apart from the diff.
-# At the end it writes the exit code to ~/.sandux-run/exit, which bin/sandux is waiting for outside
+# At the end it writes the exit code to ~/.sandux-run/exit, which sandux is waiting for outside
 set -uo pipefail
 d="$HOME/.sandux-run"
 # shellcheck disable=SC1091

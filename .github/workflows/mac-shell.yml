@@ -4,7 +4,7 @@ name: mac-shell
 on:
   workflow_dispatch:
   pull_request:
-    paths: ["install.sh", "bin/sandux", "cli/**", "tests/install.sh", "tests/diff.sh", "tests/faults.sh", "tests/cp.sh", ".github/workflows/mac-shell.yml"]
+    paths: ["install.sh", "cli/**", "tests/install.sh", "tests/diff.sh", "tests/faults.sh", "tests/cp.sh", ".github/workflows/mac-shell.yml"]
 
 permissions:
   contents: read
@@ -29,27 +29,26 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
+      - name: unit tests
+        run: cd cli && cargo test --locked
+      # What is put on GitHub Releases (release.yml), for both kinds of Mac
+      - name: package
+        run: |
+          cli/package.sh
+          echo "SANDUX_BIN=$PWD/cli/target/package/sandux-macos/sandux" >> "$GITHUB_ENV"
+          lipo -archs cli/target/package/sandux-macos/sandux
       - name: diff / apply test
-        if: ${{ !cancelled() }}
         run: /bin/bash tests/diff.sh
       - name: test of what happens when something goes wrong
         if: ${{ !cancelled() }}
         timeout-minutes: 3      # (when a step runs out of time the log stays, but not always when the whole job does)
-        run: SANDUX_TEST_BASH=/bin/bash /bin/bash tests/faults.sh
+        run: /bin/bash tests/faults.sh
       - name: test of copying files
         if: ${{ !cancelled() }}
-        run: SANDUX_TEST_BASH=/bin/bash /bin/bash tests/cp.sh
-      # The Rust version (cli/), which install.sh installs
-      - name: Rust version
+        run: /bin/bash tests/cp.sh
+      - name: install test
         if: ${{ !cancelled() }}
-        timeout-minutes: 8
-        run: |
-          (cd cli && cargo test --locked)
-          # What is put on GitHub Releases (release.yml), for both kinds of Mac
-          cli/package.sh
-          export SANDUX_BIN="$PWD/cli/target/package/sandux-macos/sandux" SANDUX_TEST_BASH=/bin/bash
-          lipo -archs "$SANDUX_BIN"
-          bad=0; for t in diff faults cp install; do /bin/bash "tests/$t.sh" || bad=1; done; exit $bad
+        run: SANDUX_TEST_BASH=/bin/bash /bin/bash tests/install.sh
       - name: install the latest release, as users do
         if: ${{ !cancelled() }}
         run: |

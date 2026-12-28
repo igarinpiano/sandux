@@ -1,6 +1,6 @@
 name: publish
 
-# Builds the image, and puts it on ghcr.io only if it passes the tests. Users get it with bin/sandux pull.
+# Builds the image, and puts it on ghcr.io only if it passes the tests. Users get it with sandux pull.
 # The tests use the image with Claude Code in it (sandux:latest); what is published is the one before (sandux-base:latest).
 # Claude Code may not be freely redistributed, so it must not be in the published image.
 # If a test fails, nothing is replaced, so latest is always the last one that passed
@@ -54,13 +54,15 @@ jobs:
           git checkout -q FETCH_HEAD
       - name: build
         run: |
-          bin/sandux build
+          cli/package.sh
+          sandux="$(echo "$PWD"/cli/target/package/sandux-*/sandux)"; echo "SANDUX_BIN=$sandux" >> "$GITHUB_ENV"
+          "$sandux" build
           { echo "### ${{ matrix.arch }}"; echo '```'
             docker run --rm --entrypoint cat sandux:latest /etc/sandux/versions; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: smoke test
         run: tests/smoke.sh
       - name: network test (test-net)
-        run: SANDUX_NO_OPEN=1 bin/sandux test-net
+        run: SANDUX_NO_OPEN=1 "$SANDUX_BIN" test-net
       # Try copy and paste on the screen with the Chrome on the runner (there is no Chrome on arm64)
       - name: clipboard test
         if: matrix.arch == 'amd64'
@@ -88,7 +90,7 @@ jobs:
       - name: pull test
         run: |
           docker image rm sandux:latest sandux-base:latest "$IMAGE:${{ matrix.arch }}"
-          bin/sandux pull "${{ matrix.arch }}"
+          "$SANDUX_BIN" pull "${{ matrix.arch }}"
           docker run --rm --entrypoint claude sandux:latest --version
 
   # When both have passed their tests, join them under one name and replace latest
@@ -110,4 +112,4 @@ jobs:
             if timeout 60 docker buildx imagetools create -t "$IMAGE:latest" -t "$IMAGE:$tag" "$IMAGE:amd64" "$IMAGE:arm64"; then break; fi
             echo "::warning::could not update latest (try $i)"; sleep $((i * 10))
           done
-          echo "\`bin/sandux pull\` (to go back to this version: \`bin/sandux pull $tag\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`sandux pull\` (to go back to this version: \`sandux pull $tag\`)" >> "$GITHUB_STEP_SUMMARY"
