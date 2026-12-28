@@ -16,8 +16,9 @@ eventually() { local _; for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do "$@" &&
 <input type=file id=file onchange="said.textContent = 'got ' + this.files[0].name">
 <a id=link href="data:application/octet-stream,hello" download="made here.txt">download</a><p id=said></p>
 P
-"$cli" exec -d --user agent "$box" python3 -m http.server --bind 127.0.0.1 -d /tmp/b 8001; sleep 1
-pw open http://localhost:8001/ | grep -A3 '^### Error'
+"$cli" exec -d --user agent "$box" python3 -m http.server --bind 127.0.0.1 -d /tmp/b 8002; sleep 1      # (desktop.py has 8001)
+v="$(pw open http://localhost:8002/)"
+[ "$(pw --raw eval document.title)" = '"files"' ] || { ng "the page for this test does not open: $v"; echo "== NG: $fails"; exit 1; }
 said() { [ "$(pw --raw eval 'said.textContent')" = "\"$1\"" ]; }
 dialog() { ex wmctrl -l | grep -q ' Open File$'; }
 no_dialog() { ! dialog; }
