@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [small, base, screen, browser, shell, keep]
+        what: [cpin, cpout, odd, rights, allow, all]
         n: [1, 2, 3]
     defaults:
       run:
@@ -21,7 +21,7 @@ jobs:
     steps:
       - name: setup
         run: |
-          if ('${{ matrix.what }}' -eq 'keep') { mkdir -Force "$env:LOCALAPPDATA\wslc" | Out-Null; "session:`n  idleTimeout: 2000000" | Set-Content "$env:LOCALAPPDATA\wslc\settings.yaml" }
+          if ($false) { mkdir -Force "$env:LOCALAPPDATA\wslc" | Out-Null; "session:`n  idleTimeout: 2000000" | Set-Content "$env:LOCALAPPDATA\wslc\settings.yaml" }
           Invoke-WebRequest -OutFile s.zip https://github.com/igarinpiano/sandux/releases/latest/download/sandux-windows-x86_64.zip; Expand-Archive s.zip C:\s
           Copy-Item (Get-ChildItem -Recurse C:\s sandux.exe).FullName C:\sandux.exe; C:\sandux.exe pull 2>&1 | Select-Object -Last 1; C:\sandux.exe version; exit 0
       - name: try
@@ -32,16 +32,22 @@ jobs:
           function Ex { wslc exec --user root $box /usr/bin/env HOME=/home/agent USER=agent LOGNAME=agent @drop @args 2>&1 | Out-String }
           for ($n = 1; (Get-Date) -lt $end; $n++) {
             $did = 'nothing'
-            if ($what -eq 'small') { wslc run -d --rm --name a --entrypoint sleep sandux:latest infinity | Out-Null; $did = "running=$(@(wslc list -q).Count)"; Start-Sleep 5; wslc stop -t 1 a | Out-Null }
-            else {
               $out = & $S start --name a 2>&1 | Out-String; $up = (& $S list | Out-String) -match 'sandux-a .*running'; $did = "running=$up"
-              $url = if ($out -match '(?m)^screen: *([^?\r\n]*)') { $Matches[1] }
-              if ($what -in 'screen', 'keep') { $k = 0; foreach ($i in 1..40) { try { $k += (Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 $url).RawContentLength } catch {} }; $did += " bytes=$k" }
-              if ($what -in 'browser', 'keep') { $did += " page=$((Ex timeout 240 playwright-cli open https://github.com/) -match 'Page Title')" }
-              if ($what -in 'shell', 'keep') { $p = Start-Process -PassThru -FilePath $S -ArgumentList 'shell', 'a'; Start-Sleep 4; Ex tmux detach-client -s main | Out-Null; $did += " shell=$($p.WaitForExit(15000))" }
-              if ($what -eq 'base') { Start-Sleep 5 }
-              & $S stop a 2>&1 | Out-Null
-            }
+              $url = if ($out -match '(?m)^screen: *([^?\r\n]*)') { $Matches[1] }; $t = "C:\t$n"; New-Item -ItemType Directory "$t\in" -Force | Out-Null; [IO.File]::WriteAllText("$t\in\a.sh", "#!/bin/sh`necho hi`n"); 'x' | Set-Content "$t\in\b.txt"
+              if ($what -eq 'all') {
+                $did += " page=$((Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 $url).Content -match 'noVNC')"
+              }
+              # As the test does it: a loop over /proc, as root
+              if ($what -in 'rights', 'all') { $o = wslc exec --user root $box sh -c 'for p in /proc/[0-9]*; do awk "/^Name/ {print \$2}" $p/status; done' 2>&1 | Out-String; $did += " rights=$($o.Length)" }
+              if ($what -eq 'all') {
+                $did += " browser=$((Ex timeout 240 playwright-cli open https://github.com/) -match 'Page Title')"
+                $p = Start-Process -PassThru -FilePath $S -ArgumentList 'shell', 'a'; Start-Sleep 2; Ex tmux detach-client -s main | Out-Null; $did += " shell=$($p.WaitForExit(15000))"
+              }
+              if ($what -in 'cpin', 'cpout', 'all') { & $S cp "$t\in" 'a:' 2>&1 | Out-Null; $did += " in=$LASTEXITCODE" }
+              if ($what -in 'cpout', 'all') { Ex sh -c 'cd /work/in; ln -s b.txt l; ln -s /etc/passwd bad' | Out-Null; & $S cp 'a:in' "$t\back" 2>&1 | Out-Null; $did += " out=$LASTEXITCODE" }
+              if ($what -in 'odd', 'all') { Ex sh -c 'mkdir -p /work/odd; echo x > "/work/odd/a:b"' | Out-Null; & $S cp 'a:odd' "$t\odd" 2>&1 | Out-Null; $did += " odd=$LASTEXITCODE" }
+              if ($what -in 'allow', 'all') { Ex curl -s -o /dev/null --max-time 20 https://example.com/ | Out-Null; & $S blocked a 2>&1 | Out-Null; & $S allow a example.com 2>&1 | Out-Null; $did += " allow=$LASTEXITCODE reach=$(Ex curl -s -o /dev/null --max-time 20 -w '%{http_code}' https://example.com/)".Trim() }
+              & $S stop a 2>&1 | Out-Null; if ($what -in 'allow', 'all') { & $S reset a 2>&1 | Out-Null }
             $wait = if ($what -eq 'keep') { 100 } else { 100 }
             foreach ($i in 1..$wait) { $on = Get-Process vmmemwslc* -ErrorAction SilentlyContinue; if (-not $on) { break }; Start-Sleep 1 }
             $q = Start-Process -PassThru -WindowStyle Hidden wslc 'list'; $answers = $q.WaitForExit(20000)
