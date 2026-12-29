@@ -513,7 +513,7 @@ impl Tunnel {
             }
             _ if with.contains("{port}") => Tunnel::Command(with.to_owned()),
             _ => fail!(
-                "--with is tailscale, cloudflare, ngrok, or a command with {{port}} in it, like 'ssh -R 80:127.0.0.1:{{port}} nokey@localhost.run'"
+                "--with is tailscale, cloudflare, ngrok, or a command with {{port}} in it, like 'cloudflared tunnel run --url http://127.0.0.1:{{port}} my-tunnel'"
             ),
         })
     }
@@ -545,7 +545,7 @@ impl Tunnel {
         let (tell, lines) = mpsc::channel();
         thread::spawn(move || {
             for line in BufReader::new(from).split(b'\n').map_while(Result::ok) {
-                let line = clean_name(String::from_utf8_lossy(&line).trim_end());
+                let line = clean_name(without_colours(&String::from_utf8_lossy(&line)).trim_end());
                 if name.is_none() {
                     let _ = writeln!(io::stderr(), "  | {line}");
                 }
@@ -630,6 +630,18 @@ impl Drop for Running {
     }
 }
 
+/// Takes out what sets colours and moves the cursor (ESC [ ... letter), which would leave its remains in the text
+fn without_colours(line: &str) -> String {
+    let mut parts = line.split("\x1b[");
+    let mut text = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let mut rest = part.trim_start_matches(|c: char| c.is_ascii_digit() || ";?".contains(c)).chars();
+        rest.next();
+        text.push_str(rest.as_str());
+    }
+    text
+}
+
 /// The public address in a line of what a tunnel says, if there is one. (They also mention other addresses, such as their manual)
 fn address_in(line: &str, name: &str) -> Option<String> {
     let start = if name == "ngrok" { line.find("url=https://")? + 4 } else { line.find("https://")? };
@@ -693,6 +705,14 @@ mod tests {
         {
             assert!(!same_place(a, b), "{a} {b}");
         }
+    }
+
+    #[test]
+    fn colours() {
+        assert_eq!(without_colours("\x1b[32mINF\x1b[0m at \x1b[1;4mhttps://a.example\x1b[0m"), "INF at https://a.example");
+        assert_eq!(without_colours("plain [1m"), "plain [1m");
+        assert_eq!(without_colours("\x1b[?25l\x1b["), "");
+        assert_eq!(without_colours("\x1b[7あx"), "x");
     }
 
     #[test]

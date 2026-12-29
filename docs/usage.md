@@ -273,7 +273,7 @@ sandux share --with cloudflare --mail me@example.com     # 決めたメールア
 | [Tailscale](https://tailscale.com/)（個人は無料） | `--with tailscale` | **いちばんのおすすめ。** 自分の Tailscale に入れた端末からしか届かない。見る端末にも Tailscale が要る |
 | [Cloudflare](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)（アカウント不要、無料） | `--with cloudflare --mail 自分のアドレス` | 見る端末に何も入れたくないとき。開くと、メールに届く番号も聞かれる。アドレスは毎回変わる |
 | [ngrok](https://ngrok.com/)（登録が要る。無料の枠あり） | `--with ngrok` | すでに使っているとき |
-| そのほかの中継コマンド | `--with 'コマンド {port}'` | `{port}` が、つなぐ先のポートに変わる。たとえば、何も入れずに使える [localhost.run](https://localhost.run/) なら `--with 'ssh -R 80:127.0.0.1:{port} nokey@localhost.run'` |
+| そのほかの中継コマンド | `--with 'コマンド {port}'` | `{port}` が、つなぐ先のポートに変わる。コマンドの表示はそのまま出るので、そこに書いてあるアドレスを開く |
 | 自分のドメイン、リバースプロキシ、NAS など | `--port 7000 --url https://box.example.com` | 自分のサーバーやトンネルから `http://127.0.0.1:7000` につなぐ（下の例） |
 | 自分の VPN（WireGuard など） | `--port 7000 --listen 10.8.0.2` | その VPN でのこのパソコンのアドレスで待つ。VPN の中なら `https` でなくてもよい |
 | SSH だけ | 要らない | [サーバーで動かす](#サーバーvpsで動かす)ときの転送と同じ |
@@ -304,11 +304,13 @@ location / {
 }
 ```
 
-Cloudflare に自分のドメインがあるなら、名前付きのトンネルで同じポートにつなげます。アドレスが変わらず、[Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/) で、Google アカウントなどでのログインも足せます。
+Cloudflare に自分のドメインがあるなら、名前付きのトンネルも使えます（`sandux share --with 'cloudflared tunnel run --url http://127.0.0.1:{port} 名前' --url https://box.example.com`）。アドレスが変わらず、[Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/) で、Google アカウントなどでのログインも足せます。
 
 ### 気をつけること
 
 - 中継するサービスによっては、流れる画面と入力の中身が、そのサービスから見えます（Cloudflare や ngrok は、いったん暗号を解いて中継します）。Tailscale と SSH では見えません
+- 本物で確かめたのは Cloudflare（Linux と Windows）だけです。Tailscale と ngrok は、決まった形の表示を受け取れるところまで確かめています
+- 無料の中継には、画面を見るには遅すぎるものがあります。[localhost.run](https://localhost.run/) の無料枠では、通信が絞られて画面が開きませんでした（2026年12月）
 - 会社の回線やパソコンでは、外への中継が禁じられていることがあります
 - スマホでは、横向きにすると見やすくなります。文字は、左のつまみから出るキーボードのボタンで打てます
 

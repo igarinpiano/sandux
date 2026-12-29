@@ -253,7 +253,7 @@ try:
     s = Share("--with", "cloudflare")
     check("if it does not start, it says why", s.end() == 1 and "does not work today" in s.said() and "ended without giving an address" in s.said(), s.said())
     (t / "broken").unlink()
-    s = Share("--with", "echo at https://my.example for {port}; echo key=$ANTHROPIC_API_KEY.; exec sleep 1000")
+    s = Share("--with", "printf '\\033[1mat https://my.example\\033[0m for {port}\\n'; echo key=$ANTHROPIC_API_KEY.; exec sleep 1000")
     check("any other command: its output is shown, and the code", "| at https://my.example for " in s.said() and s.code, s.said())
     check("it does not get the key", "| key=." in s.said(), s.said())
     s.end()
