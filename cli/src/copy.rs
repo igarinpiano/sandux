@@ -168,7 +168,11 @@ impl Sandux {
         const SEND: &str = r#"cd -- "$(dirname -- "$1")" && exec tar --format=gnu -cf - -- "./$(basename -- "$1")""#;
         let file_name = source.rsplit('/').next().unwrap_or_default();
         let mut cmd = self.engine.agent(&[], name, &["bash", "-c", SEND, "-", source]);
-        let (ok, errors, unpacked) = exchange(&mut cmd, limit, drop, |from| receive(from, into, file_name, max))?;
+        let (ok, mut errors, unpacked) = exchange(&mut cmd, limit, drop, |from| receive(from, into, file_name, max))?;
+        // When we stop listening because of what came, wslc complains about that. The reason is ours then
+        if unpacked.is_err() && (errors.contains("ERROR_NO_DATA") || errors.contains("ERROR_BROKEN_PIPE")) {
+            errors.clear();
+        }
         match unpacked {
             Ok(left_out) if ok => Ok(left_out),
             Err(reason) if errors.trim().is_empty() => fail!("{reason}"),

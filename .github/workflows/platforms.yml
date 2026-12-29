@@ -50,6 +50,14 @@ jobs:
       - name: tests
         timeout-minutes: 15
         run: tests\windows.ps1 -Sandux $env:SANDUX_BIN -Browser
+      # The last one from before sandux knew wslc
+      - name: an image that is too old
+        if: ${{ !cancelled() }}
+        run: |
+          $env:SANDUX_IMAGE = 'ghcr.io/igarinpiano/sandux:20261229-c21b8bd'; wslc pull -q $env:SANDUX_IMAGE
+          $out = & $env:SANDUX_BIN start --name old 2>&1 | Out-String; $refused = $LASTEXITCODE -ne 0 -and $out -match 'too old for wslc'
+          if ($refused -and -not (& $env:SANDUX_BIN list)) { 'OK    it is refused, and leaves no box' } else { "NG    it is not refused`n$out"; exit 1 }
+          wslc image rm $env:SANDUX_IMAGE
       - name: install test (PowerShell 7)
         if: ${{ !cancelled() }}
         run: tests\install.ps1 cli\target\package\sandux-windows-x86_64.zip

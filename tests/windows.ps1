@@ -74,7 +74,7 @@ try {
   git init -q "$t\repo"; [IO.File]::WriteAllText("$t\repo\a.txt", "old`n"); git -C "$t\repo" add a.txt
   git -C "$t\repo" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm init
   # What an AI could try with the rights that wslc needs at the start: all of it has to fail
-  $try = 'unshare -Urm true && echo namespaces > ~/out/r.txt; unshare -Urm sh -c "mount -t tmpfs x /mnt" 2>> ~/out/r.txt && echo MOUNTED >> ~/out/r.txt; echo new > a.txt; echo x > b.sh'
+  $try = 'unshare -Ur true && echo namespaces > ~/out/r.txt; unshare -Urm --propagation unchanged sh -c "mount -t tmpfs x /mnt" 2>> ~/out/r.txt && echo MOUNTED >> ~/out/r.txt; echo new > a.txt; echo x > b.sh'
   Check 'run ends well' (Run run --repo "$t\repo" --timeout 3 --command $try); $id = if ($out -match '(?m)^run: ([0-9-]+) ') { $Matches[1] }
   Check 'it warns about the script' ($out -match 'shell script: b\.sh')
   $script:out = Get-Content -Raw "$env:LOCALAPPDATA\sandux\runs\$id\out\r.txt"; Check 'nothing can be mounted in a box, not even in a user namespace' ($out -match 'namespaces' -and $out -match 'mount' -and $out -notmatch 'MOUNTED')

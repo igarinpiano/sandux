@@ -389,6 +389,11 @@ impl Sandux {
             let (ok, text) = sys::everything(cmd, None)?;
             if ok {
                 if self.wait_ready(name, &port)? {
+                    // An image from before sandux knew wslc does not close what WSLC_CAPS opens
+                    let mount = ["unshare", "-Urm", "--propagation", "unchanged", "mount", "-t", "tmpfs", "none", "/mnt"];
+                    if self.engine.kind == Kind::Wslc && quietly(&mut self.engine.agent(&[], name, &mount), Some(secs(20)))? {
+                        fail!("the image {} is too old for wslc: it would leave the box too many rights. Run: sandux pull", self.image);
+                    }
                     unfinished.armed = false;
                     return Ok(());
                 }
