@@ -32,7 +32,8 @@ jobs:
           git fetch -q --depth=12 "https://github.com/${{ github.repository }}" ${{ github.sha }}; git checkout -q FETCH_HEAD
           cd cli; cargo build --release --locked 2>&1 | Select-Object -Last 1
           Copy-Item target\release\sandux.exe C:\sandux.exe; C:\sandux.exe pull 2>&1 | Select-Object -Last 2; wslc version
-          wslc run --rm --entrypoint sh sandux:latest -c 'ip -br address; ip route; cat /etc/resolv.conf; getent hosts host.wslc.internal'
+          wslc run --rm --entrypoint sh sandux:latest -c 'ip -br address; ip route; cat /etc/resolv.conf; getent hosts host.wslc.internal || echo no such name'
+          exit 0
       - name: try
         timeout-minutes: 14
         run: |
