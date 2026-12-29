@@ -1,51 +1,70 @@
 name: platforms
-# Temporary: finds out why sandux pull takes so long on Windows
+# Temporary: tries what has been published, on Windows, the way the README says
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  pull:
+  published:
     runs-on: windows-2025
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        how: [file, pipe, plain-wslc]
+    timeout-minutes: 18
     defaults:
       run:
         shell: powershell
     env:
       SANDUX_NO_OPEN: 1
-      I: ghcr.io/igarinpiano/sandux:latest
     steps:
       - name: install
-        run: irm https://raw.githubusercontent.com/igarinpiano/sandux/main/install.ps1 | iex
-      - name: pull
-        timeout-minutes: 9
         run: |
-          $S = "$env:LOCALAPPDATA\Programs\sandux\bin\sandux.exe"; $clock = [Diagnostics.Stopwatch]::StartNew()
-          function Say($t) { Write-Host ("{0,6:n0}  {1}" -f $clock.Elapsed.TotalSeconds, $t) }
-          function Watch($file, $with) {
-            $p = Start-Process -PassThru -NoNewWindow -FilePath $file -ArgumentList $with -RedirectStandardOutput o.txt -RedirectStandardError e.txt; $null = $p.Handle
-            while (-not $p.WaitForExit(20000)) {
-              $tail = (Get-Content o.txt, e.txt -ErrorAction SilentlyContinue | Where-Object { $_.Trim() } | Select-Object -Last 2) -join ' | '
-              $net = (Get-NetAdapterStatistics | Measure-Object ReceivedBytes -Sum).Sum / 1MB
-              Say ("{0:n0} MB received; {1}" -f $net, $tail.Substring(0, [Math]::Min(220, $tail.Length)))
-              if ($clock.Elapsed.TotalSeconds -gt 420) { Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'wsl|sandux' } | ForEach-Object { "     $($_.ProcessId) <- $($_.ParentProcessId) $($_.CommandLine)" }; Stop-Process $p; return }
-            }
-            Say "$with ended with $($p.ExitCode)"; Get-Content o.txt, e.txt | Select-Object -Last 6
-          }
-          switch ('${{ matrix.how }}') {
-            'file' { Watch $S 'pull' }
-            'pipe' { & $S pull 2>&1 | ForEach-Object { $n++; if ($n % 50 -eq 0 -or "$_" -match 'sandux|Claude|naming') { Say "line $n $_" } }; Say "exit $LASTEXITCODE after $n lines" }
-            'plain-wslc' { Watch 'wslc' "pull $env:I" }
-          }
+          irm https://raw.githubusercontent.com/igarinpiano/sandux/main/install.ps1 | iex
+          sandux version
+          Add-Content $env:GITHUB_PATH "$env:LOCALAPPDATA\Programs\sandux\bin"
+      - name: pull
+        timeout-minutes: 5
+        run: sandux pull
+      - name: use
+        timeout-minutes: 4
+        run: |
+          $ErrorActionPreference = 'Continue'
+          wslc run --rm --entrypoint claude sandux:latest --version
+          sandux start --name lab | ForEach-Object { $_ -replace '^password:.*', 'password: (hidden)' }
+          sandux list
+          git init -q repo; [IO.File]::WriteAllText("$PWD\repo\a.txt", "old`n"); cd repo; git add a.txt; git -c user.name=t -c user.email=t@example.invalid commit -qm init
+          sandux run --timeout 3 --command 'echo new > a.txt'
+          'y' | sandux apply; "a.txt: $(Get-Content a.txt)"
           exit 0
-      - name: after
-        if: always()
+      - name: test-net
+        timeout-minutes: 4
+        run: sandux test-net
+      - name: update
+        timeout-minutes: 4
+        run: sandux update
+      - name: uninstall
         timeout-minutes: 3
         run: |
-          wslc image list
-          if ('${{ matrix.how }}' -ne 'plain-wslc') { "claude:"; wslc run --rm --entrypoint claude sandux:latest --version; "exit $LASTEXITCODE" }
+          $ErrorActionPreference = 'Continue'
+          sandux uninstall --dry-run
+          sandux uninstall --yes; "exit $LASTEXITCODE"
+          Start-Sleep 5
+          "left: $(@(Get-ChildItem "$env:LOCALAPPDATA\sandux", "$env:LOCALAPPDATA\Programs\sandux", "$env:TEMP\sandux*" -ErrorAction SilentlyContinue).Count) files"
+          "on the PATH: $([Environment]::GetEnvironmentVariable('Path', 'User') -match 'sandux')"
+          "boxes: $(@(wslc list --all --quiet).Count), images: $(@(wslc image list --quiet).Count)"
+          exit 0
+  # Whatever reads the output goes away halfway (sandux pull | select -First 1). Does it end?
+  reader-goes-away:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: try
+        run: |
+          irm https://raw.githubusercontent.com/igarinpiano/sandux/main/install.ps1 | iex
+          foreach ($what in "sandux pull", "wslc pull ghcr.io/igarinpiano/sandux:20261229-c21b8bd") {
+            $w = [Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process -PassThru -NoNewWindow powershell -ArgumentList '-NoProfile', '-Command', "`"$what | Select-Object -First 1`""; $null = $p.Handle
+            "$what`: $(if ($p.WaitForExit(200000)) { "ends with $($p.ExitCode)" } else { 'HANGS' }) after $([int]$w.Elapsed.TotalSeconds) s"
+            Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(wslc|sandux)\.exe' } | ForEach-Object { "   $($_.ProcessId) $($_.CommandLine)"; Stop-Process -Id $_.ProcessId -Force }
+          }
           exit 0
