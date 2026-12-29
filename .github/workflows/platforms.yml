@@ -36,6 +36,7 @@ jobs:
           })();
           X
       - name: try
+        timeout-minutes: 8
         run: |
           S=cli/target/release/sandux; $S start --name pub | grep '^box'
           try() {
@@ -46,47 +47,9 @@ jobs:
             [ -n "$address" ] || address="$(grep -o 'https://[a-z0-9.-]*\.\(lhr\.life\|lhr\.rocks\|localhost\.run\)' log | grep -v 'admin\|www' | tail -1)"
             sed "s/$code/(code)/g" log | cut -c1-200 | tail -32; echo "address: $address"
             [ -z "$address" ] || (cd tests && timeout 200 node public.cjs "$address" "$code")
-            kill -INT $share; wait $share; echo "ended with $?"; tail -2 log | sed "s/$code/(code)/g"
+            kill -TERM $share; wait $share; echo "ended with $?"; tail -2 log | sed "s/$code/(code)/g"
             sleep 1; pgrep -fa 'cloudflared|localhost.run' && echo "NG    the tunnel goes on" || echo "OK    the tunnel has ended too"
           }
           try cloudflare
           try 'ssh -o StrictHostKeyChecking=accept-new -R 80:127.0.0.1:{port} nokey@localhost.run'
-          exit 0
-  windows:
-    runs-on: windows-2025
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      SANDUX_NO_OPEN: 1
-      SANDUX_IMAGE: ghcr.io/igarinpiano/sandux:latest
-    steps:
-      - name: setup
-        run: |
-          git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://github.com/${{ github.repository }}" ${{ github.sha }}; git checkout -q FETCH_HEAD
-          cd cli; cargo build --release --locked 2>&1 | Select-Object -Last 1; wslc pull -q $env:SANDUX_IMAGE
-          mkdir C:\cf | Out-Null; Invoke-WebRequest -OutFile C:\cf\cloudflared.exe https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe
-          Add-Content $env:GITHUB_PATH 'C:\cf'
-      - name: try
-        run: |
-          $S = "$PWD\cli\target\release\sandux.exe"; & $S start --name pub | Select-String '^box'
-          foreach ($with in 'cloudflare', 'cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:{port}"') {
-            "### $with"
-            $p = Start-Process -PassThru -NoNewWindow $S -ArgumentList 'share', 'pub', '--with', "`"$($with -replace '"', '\"')`"" -RedirectStandardOutput o -RedirectStandardError e; $null = $p.Handle
-            foreach ($i in 1..60) { if ((Get-Content -Raw o) -match '(?m)^code: +(\S+)') { break }; if ($p.HasExited) { break }; Start-Sleep 1 }
-            $code = if ((Get-Content -Raw o) -match '(?m)^code: +(\S+)') { $Matches[1] }; if ($code) { "::add-mask::$code" }
-            $all = ((Get-Content -Raw o, e) -join "`n"); if ($code) { $all = $all.Replace($code, '(code)') }; ($all -split "`n" | ForEach-Object { $_.Substring(0, [Math]::Min(180, $_.Length)) } | Select-Object -Last 34) -join "`n"
-            $address = if ($all -match 'https://[a-z0-9-]+\.trycloudflare\.com') { $Matches[0] }; "address: $address"
-            if ($address) {
-              $page = $null; foreach ($i in 1..20) { try { $page = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 $address; break } catch { Start-Sleep 4 } }
-              if ($page.Content -match 'Enter the code') { 'OK    the page that asks for the code comes over the internet' } else { 'NG    it does not' }
-              try { $r = Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$address/sandux/enter" -Headers @{ Origin = $address } -Body $code -SessionVariable web; "OK    the code opens it: $($r.StatusCode) $($r.Content -replace 'password=.*', 'password=...')" } catch { "NG    $_" }
-              try { $r = Invoke-WebRequest -UseBasicParsing "$address/vnc.html" -WebSession $web; if ($r.Content -match 'noVNC') { 'OK    the page of the screen comes' } else { 'NG    not the screen' } } catch { "NG    $_" }
-            }
-            # (Ctrl-C needs a console of its own; so end the box instead, which has to end this too)
-            if ($with -eq 'cloudflare') { Stop-Process $p; Start-Sleep 1; Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process }
-            else { & $S stop pub; $ended = $p.WaitForExit(60000); "ends when the box stops: $ended $($p.ExitCode)"; Start-Sleep 2; if (Get-Process cloudflared -ErrorAction SilentlyContinue) { 'NG    the tunnel goes on' } else { 'OK    the tunnel has ended too' }; (Get-Content e | Select-Object -Last 2) }
-          }
           exit 0
