@@ -1,0 +1,3 @@
+# The files in image/ go into the box as they are, and scripts for Linux do not run with the line endings of Windows. So have
+# the same everywhere, whatever git is set to
+* text=auto eol=lf

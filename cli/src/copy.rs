@@ -4,7 +4,7 @@
 
 use crate::boxes::Sandux;
 use crate::review::file_warning;
-use crate::sys::{About, Failure, Res, TempDir, clean, clean_name, exchange};
+use crate::sys::{self, About, Failure, Res, TempDir, clean, clean_name, exchange};
 use crate::{fail, info};
 use std::collections::HashSet;
 use std::fs;
@@ -79,7 +79,7 @@ impl Sandux {
         let Ok(about) = fs::metadata(&path) else { fail!("no such file: {source}") };
         // Go by the real folder, so that "." and "folder/" have a name too. Of a link to a file, copy the file
         if about.is_dir() {
-            path = path.canonicalize().about(source)?;
+            path = sys::real_path(&path).about(source)?;
         }
         let Some(file_name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
             fail!("this would copy the whole machine");
@@ -126,7 +126,7 @@ impl Sandux {
         if !folder.is_dir() {
             fail!("no such folder: {}", folder.display());
         }
-        let to = folder.canonicalize().about(folder.display())?.join(target);
+        let to = sys::real_path(&folder).about(folder.display())?.join(target);
         let there = fs::symlink_metadata(&to).ok();
         // Never put what an AI made in the place of a whole folder, or among the files in it
         if there.as_ref().is_some_and(|m| m.is_dir()) {
@@ -145,7 +145,7 @@ impl Sandux {
         if there.is_some() {
             fs::remove_file(&to).about(to.display())?;
         }
-        fs::rename(tmp.join(&file_name), &to).about(to.display())?;
+        sys::rename(&tmp.join(&file_name), &to).about(to.display())?;
         info!("copied {source} from {name} to {}", to.display());
         if !left_out.is_empty() {
             info!("left out links that point out of what was copied:");
@@ -168,7 +168,11 @@ impl Sandux {
         const SEND: &str = r#"cd -- "$(dirname -- "$1")" && exec tar --format=gnu -cf - -- "./$(basename -- "$1")""#;
         let file_name = source.rsplit('/').next().unwrap_or_default();
         let mut cmd = self.engine.agent(&[], name, &["bash", "-c", SEND, "-", source]);
-        let (ok, errors, unpacked) = exchange(&mut cmd, limit, drop, |from| receive(from, into, file_name, max))?;
+        let (ok, mut errors, unpacked) = exchange(&mut cmd, limit, drop, |from| receive(from, into, file_name, max))?;
+        // When we stop listening because of what came, wslc complains about that. The reason is ours then
+        if unpacked.is_err() && (errors.contains("ERROR_NO_DATA") || errors.contains("ERROR_BROKEN_PIPE")) {
+            errors.clear();
+        }
         match unpacked {
             Ok(left_out) if ok => Ok(left_out),
             Err(reason) if errors.trim().is_empty() => fail!("{reason}"),
@@ -221,7 +225,14 @@ fn add(tar: &mut Builder<impl Write>, path: &Path, name: &str, top: bool, vendor
         header.set_size(0);
         append_link(tar, header, Path::new(&inside), fs::read_link(path)?.as_os_str().as_encoded_bytes())?;
     } else if about.is_file() {
-        let file = fs::File::open(path)?;
+        let mut file = fs::File::open(path)?;
+        if cfg!(windows) {
+            // Windows does not know which files are programs. Take those for scripts that say what runs them
+            let mut start = Vec::new();
+            (&mut file).take(2).read_to_end(&mut start)?;
+            io::Seek::rewind(&mut file)?;
+            header.set_mode(if start == b"#!" { 0o755 } else { 0o644 });
+        }
         tar.append_data(&mut header, &inside, Exactly { inner: file, left: about.len() })?;
         if !vendored && let Some(what) = secret(path, name) {
             secrets.push(what);
@@ -306,11 +317,13 @@ fn unpack(from: impl Read, into: &Path, name: &str) -> Result<Vec<String>, Strin
     let place = |path: &[u8]| -> Result<Vec<String>, String> {
         let parts = String::from_utf8(path.to_vec()).map_err(|_| "a file name is not UTF-8".to_owned())?;
         let parts: Vec<_> = parts.split('/').filter(|p| !p.is_empty() && *p != ".").map(str::to_owned).collect();
-        let odd = |p: &String| p == ".." || (cfg!(windows) && p.contains(['\\', ':', '<', '>', '"', '|', '?', '*']));
-        if path.starts_with(b"/") || parts.first().is_none_or(|p| p != name) || parts.iter().any(odd) {
+        if path.starts_with(b"/") || parts.first().is_none_or(|p| p != name) || parts.iter().any(|p| p == "..") {
             return Err(OTHER.to_owned());
         }
-        Ok(parts)
+        match parts.iter().find(|p| cfg!(windows) && !windows_takes(p)) {
+            Some(bad) => Err(format!("Windows cannot have a file of this name: {}", clean_name(bad))),
+            None => Ok(parts),
+        }
     };
     let on_disk = |parts: &[String]| parts.iter().fold(into.to_owned(), |p, part| p.join(part));
     let mut links = Vec::new();
@@ -396,9 +409,25 @@ fn finish(file: &fs::File, program: bool, time: u64) -> io::Result<()> {
 fn symlink(target: &str, path: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, path)
 }
-#[cfg(not(unix))]
-fn symlink(_: &str, _: &Path) -> io::Result<()> {
-    Err(io::ErrorKind::Unsupported.into())
+/// Windows lets only some users make links. The others get a list of those that were left out
+#[cfg(windows)]
+fn symlink(target: &str, path: &Path) -> io::Result<()> {
+    let real = path.parent().unwrap_or(path).join(target);
+    let target = target.replace('/', "\\");
+    if real.is_dir() { std::os::windows::fs::symlink_dir(target, path) } else { std::os::windows::fs::symlink_file(target, path) }
+}
+
+/// Can a file on Windows have this name, and mean a file? (NUL and COM1 are devices, a:b is a hidden part of a, and "a." becomes a)
+fn windows_takes(name: &str) -> bool {
+    let start = name.split('.').next().unwrap_or_default().trim_end().to_uppercase();
+    let numbered = start
+        .strip_prefix("COM")
+        .or(start.strip_prefix("LPT"))
+        .is_some_and(|n| n.chars().count() == 1 && !"0ABCDEFGHIJKLMNOPQRSTUVWXYZ_-".contains(n));
+    !(numbered
+        || matches!(start.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || name.ends_with(['.', ' '])
+        || name.contains(|c: char| c < ' ' || "\\/:<>\"|?*".contains(c)))
 }
 
 /// Does a link stay inside the copied folder? Only if it goes up at its start at most, and no further than that folder
@@ -446,7 +475,8 @@ mod tests {
 
     #[test]
     fn which_side_is_the_box() {
-        assert_eq!(in_box("a:b/c"), Some(("a", "b/c")));
+        assert_eq!(in_box("box:b/c"), Some(("box", "b/c")));
+        assert_eq!(in_box("a:b/c").is_some(), !cfg!(windows)); // there it is a drive
         assert_eq!(in_box(":x"), Some(("", "x")));
         assert_eq!(in_box("./a:b"), None);
         assert_eq!(in_box("a/b"), None);
@@ -484,6 +514,17 @@ mod tests {
             ("/p/l", "x/.."),
         ] {
             assert!(!harmless_link(path, target), "{path} -> {target}");
+        }
+    }
+
+    #[test]
+    fn names_that_windows_takes() {
+        for good in ["a", "a.b", ".env", "日本 語", "console", "com", "COM10", "com0", "nul-x", "lpt", "comb.txt"] {
+            assert!(windows_takes(good), "{good}");
+        }
+        for bad in ["a:b", "a\\b", "nul", "NUL.txt", "Con", "com1.log", "LPT9", "com\u{b9}", "aux .c", "a.", "a ", "a?", "a\tb", "..", "."]
+        {
+            assert!(!windows_takes(bad), "{bad}");
         }
     }
 
@@ -602,8 +643,7 @@ mod tests {
         fs::write(d.join(".env"), "K=1").unwrap();
         fs::write(d.join(".env.example"), "K=").unwrap();
         fs::write(d.join(".git/config"), "url = https://me:pw@example.com/x\n").unwrap();
-        #[cfg(unix)]
-        symlink(".env", &d.join("l")).unwrap();
+        let _ = symlink(".env", &d.join("l")); // (not everybody may, on Windows)
         let mut tar = Vec::new();
         assert_eq!(pack(&d, "proj", &mut tar).unwrap(), ["proj/.env", "proj/.git/config (a password in a URL)"]);
         assert!(unpack(&tar[..], &to, "proj").unwrap().is_empty());

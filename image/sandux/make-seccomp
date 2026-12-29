@@ -6,8 +6,10 @@ What it stops:
                  cannot block it. Only the kinds of socket in FAMILIES can be made
   nf_tables      the kernel's firewall, by the back door of a user namespace (in the past a common way to break in)
   io_uring       can make sockets in a way that seccomp does not see
+  mounting       in a user namespace anybody can mount, which opens many more parts of the kernel. (The browser's own sandbox
+                 needs user namespaces, but does not mount)
   the rest of REFUSED   parts of the kernel that are of no use here, but would help to break into it
-Leaves all other system calls alone (with Docker and Podman, the default profile restricts them further). Programs for
+Leaves all other system calls alone (with Docker and Podman, their own profile restricts them further). Programs for
 another kind of processor (32-bit ones) cannot run at all: their system calls have other numbers.
 """
 import struct
@@ -28,6 +30,12 @@ REFUSED = {
     "bpf": (321, 280), "perf_event_open": (298, 241), "userfaultfd": (323, 282),
     "add_key": (248, 217), "request_key": (249, 218), "keyctl": (250, 219),
     "syslog": (103, 116),      # the kernel's messages (dmesg)
+    "mount": (165, 40), "umount2": (166, 39), "pivot_root": (155, 41), "open_tree": (428, 428), "move_mount": (429, 429),
+    "fsopen": (430, 430), "fsconfig": (431, 431), "fsmount": (432, 432), "fspick": (433, 433), "mount_setattr": (442, 442),
+    "open_tree_attr": (467, 467),
+    # With wslc, these too are open to a box otherwise (WSLC_CAPS in cli/src/engine.rs)
+    "setns": (308, 268), "sethostname": (170, 161), "setdomainname": (171, 162), "quotactl": (179, 60),
+    "quotactl_fd": (443, 443), "fanotify_init": (300, 262), "lookup_dcookie": (212, 18),
 }
 
 

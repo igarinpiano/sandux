@@ -1,7 +1,7 @@
-//! Where install.sh puts things, and how to update and remove them.
+//! Where install.sh and install.ps1 put things, and how to update and remove them.
 
-use crate::boxes::{BASE_TAG, Sandux, env_or, home, state_dir};
-use crate::engine::{Engine, Kind, PREFIX};
+use crate::boxes::{BASE_TAG, Sandux, env_or, home, local_app_data, short, state_dir};
+use crate::engine::{Engine, Kind, PREFIX, json_string};
 use crate::sys::{self, Failure, Res, TempDir, answer, openly, quietly};
 use crate::{fail, info, out};
 use std::collections::BTreeSet;
@@ -11,21 +11,34 @@ use std::process::{Command, Stdio};
 
 const LABEL: &str = "label=org.opencontainers.image.source=https://github.com/igarinpiano/sandux"; // from the Containerfile
 const OLD: &str = "sandux is still the old version";
+const SCRIPT: &str = if cfg!(windows) { "install.ps1" } else { "install.sh" };
+
+/// The PowerShell that is part of Windows
+fn powershell(script: &str) -> Command {
+    let mut cmd = Command::new("powershell.exe");
+    // A newer PowerShell leaves the places of its own modules here, which this one cannot use
+    cmd.env_remove("PSModulePath").args(["-NoProfile", "-NonInteractive", "-Command", script]);
+    cmd
+}
 
 struct Installed {
     /// Holds bin/sandux, VERSION, and SOURCE (where it came from)
     app: PathBuf,
-    /// The entry point: a link to bin/sandux
+    /// The entry point: a link to bin/sandux. On Windows that itself, whose folder is on the PATH
     link: PathBuf,
 }
 impl Installed {
     fn find() -> Res<Self> {
+        if cfg!(windows) {
+            let app = local_app_data()?.join("Programs").join("sandux");
+            return Ok(Installed { link: app.join("bin").join("sandux.exe"), app });
+        }
         let home = home()?;
         let data = env_or("XDG_DATA_HOME", &home.join(".local/share").display().to_string());
         Ok(Installed { app: PathBuf::from(data).join("sandux"), link: home.join(".local/bin/sandux") })
     }
     fn program(&self) -> PathBuf {
-        self.app.join("bin").join("sandux")
+        self.app.join("bin").join(if cfg!(windows) { "sandux.exe" } else { "sandux" })
     }
     /// Is this the installed one that is running? (And not one just built, say)
     fn is_running(&self) -> bool {
@@ -50,17 +63,17 @@ pub fn update(args: &[String]) -> Res<()> {
     let installed = Installed::find()?;
     if !installed.is_running() {
         fail!(
-            "this sandux was not installed with install.sh. If you built it from a clone, run git pull and build it again, then run sandux pull"
+            "this sandux was not installed with {SCRIPT}. If you built it from a clone, run git pull and build it again, then run sandux pull"
         );
     }
     let source = sys::read(installed.app.join("SOURCE"));
     let _tmp;
     let script = if source.is_empty() || source == "web" {
         let tmp = TempDir::new()?;
-        let script = tmp.join("install.sh");
-        let mut curl = Command::new("curl");
+        let script = tmp.join(SCRIPT);
+        let mut curl = Command::new("curl"); // (Windows has it too)
         curl.args(["-fsSL", "--proto", "=https", "-o"]).arg(&script);
-        curl.arg("https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh");
+        curl.arg(format!("https://raw.githubusercontent.com/igarinpiano/sandux/main/{SCRIPT}"));
         if !openly(&mut curl)? {
             fail!("could not download it. {OLD}");
         }
@@ -84,7 +97,14 @@ pub fn update(args: &[String]) -> Res<()> {
         }
         clone.join("install.sh")
     };
-    if !openly(Command::new("/bin/bash").arg(script).env("SANDUX_UPDATING", "1"))? {
+    let mut install = if cfg!(windows) {
+        powershell("& ([scriptblock]::Create([IO.File]::ReadAllText($env:SANDUX_SCRIPT)))")
+    } else {
+        let mut bash = Command::new("/bin/bash");
+        bash.arg(&script);
+        bash
+    };
+    if !openly(install.env("SANDUX_SCRIPT", &script).env("SANDUX_UPDATING", "1"))? {
         fail!("could not update. {OLD}");
     }
     if openly(Command::new(installed.link).arg("pull"))? { Ok(()) } else { Err(Failure::Exit(1)) }
@@ -93,9 +113,16 @@ pub fn update(args: &[String]) -> Res<()> {
 impl Sandux {
     /// Images that sandux made or fetched
     fn images(&self) -> Res<Vec<String>> {
-        let args: &[&str] =
-            if self.engine.is_apple() { &["image", "list", "--quiet"] } else { &["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"] };
-        let all = answer(&mut self.engine.command(args), None)?.unwrap_or_default();
+        let args: &[&str] = match self.engine.kind {
+            Kind::Apple => &["image", "list", "--quiet"],
+            Kind::Wslc => &["image", "list", "--format", "json"],
+            _ => &["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"],
+        };
+        let mut all = answer(&mut self.engine.command(args), None)?.unwrap_or_default();
+        if self.engine.kind == Kind::Wslc {
+            let name = |line| Some(format!("{}:{}\n", json_string(line, "Repository")?, json_string(line, "Tag")?));
+            all = all.lines().filter_map(name).collect();
+        }
         let ours = |image: &&str| {
             let name = image.strip_prefix("docker.io/library/").unwrap_or(image);
             let name = name.strip_prefix("localhost/").unwrap_or(name);
@@ -141,6 +168,16 @@ pub fn uninstall(args: &[String]) -> Res<()> {
     for entry in fs::read_dir(&state).into_iter().flatten().flatten() {
         let other = sys::read(entry.path().join("backend"));
         if entry.file_name().to_string_lossy().starts_with(PREFIX) && !other.is_empty() && engine.is_some_and(|e| e.name() != other) {
+            if other.starts_with("wslc") && engine.is_some_and(|e| e.kind == Kind::Wslc) {
+                let name = entry.file_name();
+                fail!(
+                    "{} was made in a PowerShell that runs {} administrator, and cannot be seen from this one.
+In one of that kind, run this first: sandux reset {}",
+                    name.display(),
+                    if other == "wslc" { "without being" } else { "as" },
+                    short(&name.to_string_lossy())
+                );
+            }
             fail!("there are boxes made with {other} too. First run: SANDUX_BACKEND={other} sandux uninstall");
         }
     }
@@ -162,7 +199,8 @@ pub fn uninstall(args: &[String]) -> Res<()> {
         out!("  records   {} (passwords, {runs} diff(s) received by run)", state.display());
     }
     if is_installed {
-        out!("  sandux    {} and {}", here.app.display(), here.link.display());
+        let entry = if cfg!(windows) { "its place on your PATH".into() } else { here.link.display().to_string() };
+        out!("  sandux    {} and {entry}", here.app.display());
     }
     if dry {
         out!("(--dry-run: nothing was deleted)");
@@ -195,7 +233,9 @@ pub fn uninstall(args: &[String]) -> Res<()> {
     let me = std::env::current_exe().ok();
     remove_dir(&state)?;
     if is_installed {
-        if fs::read_link(&here.link).is_ok_and(|to| to == here.program()) {
+        if cfg!(windows) {
+            leave_windows(&here)?;
+        } else if fs::read_link(&here.link).is_ok_and(|to| to == here.program()) {
             let _ = fs::remove_file(&here.link);
         }
         remove_dir(&here.app)?;
@@ -211,10 +251,42 @@ pub fn uninstall(args: &[String]) -> Res<()> {
             out!("  (this also deletes every container and image that you made with it elsewhere)");
             out!("- If you are logged in to ghcr.io: container registry logout ghcr.io");
         }
+        Some(Kind::Wslc) => {
+            out!("- WSL was kept, and so was the disk of its containers (in %LOCALAPPDATA%\\wslc), which you may use elsewhere");
+            out!("- If you are logged in to ghcr.io: wslc logout ghcr.io");
+        }
         Some(_) => out!("- If you are logged in to ghcr.io: {} logout ghcr.io", engine.expect("is some").program()),
         None => {}
     }
     if left { Err(Failure::Exit(1)) } else { Ok(()) }
+}
+
+/// Windows deletes no program while it runs, and this one does (one that watched the network may too, for a few more seconds).
+/// But it can be moved: out of the way, to be deleted right after. Also takes sandux off the PATH
+fn leave_windows(here: &Installed) -> Res<()> {
+    const SCRIPT: &str = r"$dir = $env:SANDUX_DIR
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+$old = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+$new = @($old -split ';' | Where-Object { $_ -ne $dir }) -join ';'
+if ($new -ne $old) {
+  $key.SetValue('Path', $new, $key.GetValueKind('Path'))
+  [Environment]::SetEnvironmentVariable('SANDUX_DIR', $null, 'User')   # tells other programs that it changed
+}";
+    let bin = here.app.join("bin");
+    if !quietly(powershell(SCRIPT).env("SANDUX_DIR", &bin), Some(sys::secs(60)))? {
+        info!("could not take {} off your PATH", bin.display());
+    }
+    let away = std::env::temp_dir().join(format!("sandux-{}", sys::random(10)));
+    fs::create_dir(&away)?;
+    for file in fs::read_dir(&bin).into_iter().flatten().flatten() {
+        let _ = fs::rename(file.path(), away.join(file.file_name()));
+    }
+    let wait = "for ($i = 0; $i -lt 60 -and (Test-Path -LiteralPath $env:SANDUX_DIR); $i++) {
+  Start-Sleep 1; Remove-Item -LiteralPath $env:SANDUX_DIR -Recurse -Force -ErrorAction SilentlyContinue }";
+    let mut later = powershell(wait);
+    later.env("SANDUX_DIR", &away).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    sys::spawn_apart(later.current_dir(env_or("SystemRoot", "/")))?;
+    Ok(())
 }
 
 fn remove_dir(path: &std::path::Path) -> Res<()> {

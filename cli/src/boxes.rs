@@ -1,6 +1,6 @@
 //! Starting, showing, stopping and removing boxes.
 
-use crate::engine::{CAPS, Engine, Kind, PREFIX};
+use crate::engine::{CAPS, Engine, Kind, PREFIX, WSLC_CAPS};
 use crate::sys::{self, About, Failure, Res, Undisturbed, clean, millis, quietly, secs, sleep};
 use crate::{fail, info, net, out};
 use std::collections::BTreeSet;
@@ -15,7 +15,7 @@ include!(concat!(env!("OUT_DIR"), "/files.rs"));
 
 pub struct Sandux {
     pub engine: Engine,
-    /// Passwords, ports and received diffs: ~/.local/state/sandux
+    /// Passwords, ports and received diffs: ~/.local/state/sandux (on Windows %LOCALAPPDATA%\sandux)
     pub state: PathBuf,
     /// The image that boxes are made from
     pub image: String,
@@ -30,8 +30,14 @@ pub const BASE_TAG: &str = "sandux-base:latest";
 pub fn state_dir() -> Res<PathBuf> {
     match std::env::var_os("XDG_STATE_HOME").filter(|d| !d.is_empty()) {
         Some(dir) => Ok(PathBuf::from(dir).join("sandux")),
+        None if cfg!(windows) => Ok(local_app_data()?.join("sandux")),
         None => Ok(home()?.join(".local/state/sandux")),
     }
+}
+/// Where Windows keeps the data of programs, which other users cannot read
+pub fn local_app_data() -> Res<PathBuf> {
+    let set = std::env::var_os("LOCALAPPDATA").filter(|d| !d.is_empty()).map(PathBuf::from);
+    set.ok_or_else(|| Failure::Message("LOCALAPPDATA is not set".into()))
 }
 pub fn home() -> Res<PathBuf> {
     std::env::home_dir().filter(|h| !h.as_os_str().is_empty()).ok_or_else(|| Failure::Message("HOME is not set".into()))
@@ -124,7 +130,7 @@ impl Sandux {
                 let _ = fs::remove_dir_all(old.path());
             }
         }
-        if fs::rename(&*new, &dir).is_err() && !dir.is_dir() {
+        if sys::rename(&new, &dir).is_err() && !dir.is_dir() {
             fail!("could not write to {}", dir.display());
         }
         Ok(dir)
@@ -277,8 +283,7 @@ impl Sandux {
     }
 
     fn make(&self, name: &str, o: &Start) -> Res<()> {
-        let docker = !self.engine.is_apple();
-        if docker && !quietly(&mut self.engine.command(["image", "inspect", &self.image]), None)? {
+        if !self.engine.is_apple() && !quietly(&mut self.engine.command(["image", "inspect", &self.image]), None)? {
             fail!("no image {}. Run: sandux pull  (or: sandux build)", self.image);
         }
         let mode = o.mode.as_deref().unwrap_or("dev");
@@ -349,7 +354,12 @@ impl Sandux {
             add(&["--rm"]);
         }
         let caps = CAPS.iter().flat_map(|c| ["--cap-add", c]).collect::<Vec<_>>();
-        if docker {
+        if self.engine.kind == Kind::Wslc {
+            // It has no other options that restrict a box. The entrypoint and make-seccomp do the rest
+            add(&["--cap-drop", "ALL", "--hostname", "sandux"]);
+            add(&caps);
+            add(&WSLC_CAPS.iter().flat_map(|c| ["--cap-add", c]).collect::<Vec<_>>());
+        } else if self.engine.speaks_docker() {
             // seccomp: Docker's default profile plus only the clone / unshare / chroot that Chromium's sandbox needs (so as
             // not to use --no-sandbox)
             let seccomp = format!("seccomp={}", self.files()?.join("seccomp").join("chromium.json").display());
@@ -379,6 +389,11 @@ impl Sandux {
             let (ok, text) = sys::everything(cmd, None)?;
             if ok {
                 if self.wait_ready(name, &port)? {
+                    // An image from before sandux knew wslc does not close what WSLC_CAPS opens
+                    let mount = ["unshare", "-Urm", "--propagation", "unchanged", "mount", "-t", "tmpfs", "none", "/mnt"];
+                    if self.engine.kind == Kind::Wslc && quietly(&mut self.engine.agent(&[], name, &mount), Some(secs(20)))? {
+                        fail!("the image {} is too old for wslc: it would leave the box too many rights. Run: sandux pull", self.image);
+                    }
                     unfinished.armed = false;
                     return Ok(());
                 }
@@ -396,7 +411,7 @@ impl Sandux {
                 fail!("{name} was made by something else just now. Use another --name");
             }
             // Right after we picked it, another program (such as another user's sandux) took the same port
-            if attempt == 5 || !(lower.contains("already allocated") || lower.contains("already in use")) {
+            if attempt == 5 || !["already allocated", "already in use", "wsaeaddrinuse"].iter().any(|t| lower.contains(t)) {
                 let _ = writeln!(std::io::stderr(), "{}", clean(text.trim_end()));
                 break;
             }
@@ -549,11 +564,9 @@ impl Sandux {
         let mut cmd = Command::new(std::env::current_exe()?);
         cmd.args(["__follow", name, &me]).env("SANDUX_BACKEND", self.engine.name());
         cmd.env_remove("ANTHROPIC_API_KEY").env_remove("CLAUDE_CODE_OAUTH_TOKEN"); // it needs neither
-        cmd.stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log).current_dir("/");
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut cmd, 0); // not stopped by a Ctrl-C in this terminal
-        cmd.spawn().about("could not watch the network")?;
-        Ok(())
+        cmd.stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
+        cmd.current_dir(if cfg!(windows) { env_or("SystemRoot", "/") } else { "/".into() }); // so that it is in nobody's way
+        sys::spawn_apart(&mut cmd).about("could not watch the network")
     }
     pub fn follow(&self, args: &[String]) -> Res<()> {
         let [name, me] = args else { return Ok(()) };
@@ -612,7 +625,7 @@ impl Sandux {
 
     pub fn shell(&self, args: &[String]) -> Res<()> {
         let name = self.pick(args.first().map(String::as_str))?;
-        let mut child = self.engine.agent(&["-it"], &name, &["tmux", "attach", "-t", "main"]).spawn().about(self.engine.program())?;
+        let mut child = self.engine.agent(&["-i", "-t"], &name, &["tmux", "attach", "-t", "main"]).spawn().about(self.engine.program())?;
         // Ctrl-C and the like are for the box
         let code = child.wait()?.code().unwrap_or(1);
         if code == 0 { Ok(()) } else { Err(Failure::Exit(code)) }
@@ -753,8 +766,8 @@ fn page_answers(port: &str) -> bool {
 }
 
 fn open_url(url: &str) -> Res<()> {
-    // In WSL, in the browser on Windows. (cmd.exe would trip over the & in the address)
-    if net::in_wsl()
+    // Also from WSL, in the browser on Windows. (cmd.exe would trip over the & in the address)
+    if (cfg!(windows) || net::in_wsl())
         && let Some(program) = net::windows_program("rundll32.exe")
     {
         quietly(Command::new(program).args(["url.dll,FileProtocolHandler", url]), Some(secs(20)))?;

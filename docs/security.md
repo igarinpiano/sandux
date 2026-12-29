@@ -34,8 +34,17 @@ Apple の `container` の `--internal` ネットワークは、IP アドレス�
 2. 開発モードなら許可リスト付きプロキシ（[`proxy`](../image/sandux/proxy)）を、専用のユーザーで起動する。外に出られるのはこのユーザーだけ
 3. [`setpriv`](../image/sandux/entrypoint) でケーパビリティをすべて捨て、`no_new_privs` を付けて `agent` に切り替える。この後、箱の中に root のプロセスは残らず、AI はルールを読むことも変えることもできない
 4. 画面のページ（noVNC）は、AI とは別のユーザーで動かす。手元のブラウザが開くページなので、AI が差し替えられると、ブラウザが許可リストの抜け道になってしまうため。6080 番から返事ができるのもこのユーザーだけにしている
-5. vsock（VM とホストの間の通信路）はファイアウォールでは塞げないので、[seccomp](../image/sandux/make-seccomp) で止める。あわせて、箱では使わないのにカーネルを破る足がかりになりやすい機能（io_uring、bpf、nf_tables など）も止める
+5. vsock（VM とホストの間の通信路）はファイアウォールでは塞げないので、[seccomp](../image/sandux/make-seccomp) で止める。あわせて、箱では使わないのにカーネルを破る足がかりになりやすい機能（io_uring、bpf、nf_tables、ファイルシステムのマウントなど）も止める
 6. `sandux shell` や `sandux run` が後から箱の中で動かすものにも、3 と 5 と同じ制限をかける
+
+### Windows（`wslc`）での違い
+
+`wslc` は、中で Docker を動かしていますが、seccomp のプロファイルを選べません。Chromium 自身のサンドボックスは、Docker の既定のプロファイルでは動かないので、Windows の箱だけは、起動のときに `SYS_ADMIN` と `SYS_CHROOT` も付けます。
+
+- どちらも、上の 3 でほかのケーパビリティと一緒に捨てます。AI が動き始めるときには、もうありません
+- 付けたことで Docker のプロファイルが許すようになる機能（マウントなど）は、上の 5 の seccomp で止めます。これが入っていない古いイメージ（2026年12月29日より前のもの）は、Windows では使えません。起動のときに確かめて、断ります
+- `wslc` の仮想マシンは、自分が `wslc` で動かすほかのコンテナと共有です。箱ごとに分かれる Apple container とは違います
+- ファイアウォールがなければ、箱から `host.wslc.internal`（169.254.73.254）を通って、Windows の `127.0.0.1` だけで待ち受けているサービスにも届きます。リンクローカルとして塞いでいて、`sandux test-net` でも毎回試します
 
 ### 許可リストの確かめ方
 
@@ -61,7 +70,7 @@ IPv6 では、どちらのモードでも外へ出しません。家庭内LANの
 
 「接続を拒否された」は相手まで届いた証拠なので、NG として数えます。IPv6 のない回線では IPv6 を実際には試せないので、塞ぐルールが入っていることだけを確かめます。別の Wi-Fi に移ったときに使う、塞ぐアドレスの入れ替えも試します。
 
-家庭内 LAN の機器も試すには `--lan 192.168.1.1:80` のように足します（ルーターの管理画面など）。手元のパソコンの `localhost` だけで待ち受けているサービスは、そもそも箱から見えないため対照実験ができません。
+家庭内 LAN の機器も試すには `--lan 192.168.1.1:80` のように足します（ルーターの管理画面など）。手元のパソコンの `localhost` だけで待ち受けているサービスは、Windows 以外では、そもそも箱から見えないため対照実験ができません。
 
 ## 確かめた環境
 
@@ -71,12 +80,13 @@ IPv6 では、どちらのモードでも外へ出しません。家庭内LANの
 | Linux x86_64 + Podman（root なし） | CI で同じ確認 |
 | Linux arm64 + Docker | CI（本物の arm64）で同じ確認 |
 | Mac + Apple container | M4 の Mac（macOS 27.2.1）の実機で、IPv6 のある回線も含めて遮断を実測し、画面、箱の再開、`run` / `apply`、`pull`、コピーと貼り付けを確認（2026年12月）。CI では Apple container が動かないので、自動では確かめていない |
+| Windows + `wslc`（PowerShell から） | GitHub の Windows 機（Windows Server 2025、WSL 3.0.5）で、インストールから、ビルド・動作確認・遮断の実測・アンインストールまで。画面が Windows のブラウザで開くことも確認 |
 | Windows（WSL 2 の Ubuntu + Docker） | GitHub の Windows 機（Windows Server 2025）で、ビルド・動作確認・遮断の実測。画面が Windows のブラウザで開くことと、Windows 本体のアドレスが塞がれることも確認 |
 | GitHub Codespaces（Docker） | 実際の Codespaces で、`pull`、箱の画面と操作、遮断の実測を確認（2026年12月。IPv6 のない回線）。自動では確かめていない |
 | Intel の Mac + Docker（Colima） | GitHub の Mac で、ビルド・基本の動作確認・遮断の実測 |
 | Mac の Safari と Chrome | 画面まわりを変えるたびに、GitHub の Mac で、本物のブラウザに実際のキーを送って確認（箱の代わりに偽の画面を使う） |
 
-**まだ確かめていないこと**: Mac で、箱を動かしたまま実際に別の Wi-Fi に移ったときの合わせ直し（Linux では CI で確認）。Docker Desktop と OrbStack。
+**まだ確かめていないこと**: Mac で、箱を動かしたまま実際に別の Wi-Fi に移ったときの合わせ直し（Linux では CI で確認）。Docker Desktop と OrbStack。手元の Windows 11 と Windows 10、Arm の Windows（GitHub の Windows 機でだけ確認）。
 
 ## 見つけた問題を知らせる
 

@@ -30,8 +30,10 @@ fn main() {
             }
         }
     }
+    // (The main thread of Windows has little room, too little for a deep folder. It is only taken when needed)
+    let work = std::thread::Builder::new().stack_size(64 << 20).spawn(|| command(args)).expect("can start a thread");
     // Everything that needs cleaning up has been, when this returns
-    exit(match command(args) {
+    exit(match work.join().expect("no panic") {
         Ok(()) => 0,
         Err(Failure::Message(text)) => {
             info!("{text}");

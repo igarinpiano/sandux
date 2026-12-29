@@ -127,11 +127,86 @@ pub const fn secs(n: u64) -> Duration {
 // ---------------------------------------------------------------- other programs
 /// Starts a program. During Undisturbed it is kept from the Ctrl-C in the terminal as well
 fn spawn(cmd: &mut Command) -> io::Result<Child> {
-    #[cfg(unix)]
     if DEAF.load(SeqCst) {
-        std::os::unix::process::CommandExt::process_group(cmd, 0);
+        own_group(cmd);
     }
     cmd.spawn()
+}
+
+/// Keeps a program from the Ctrl-C in this terminal
+#[cfg(unix)]
+pub fn own_group(cmd: &mut Command) {
+    std::os::unix::process::CommandExt::process_group(cmd, 0);
+}
+#[cfg(windows)]
+pub fn own_group(cmd: &mut Command) {
+    std::os::windows::process::CommandExt::creation_flags(cmd, windows::CREATE_NEW_PROCESS_GROUP);
+}
+
+/// Starts a program that goes on by itself, also when this terminal is closed
+pub fn spawn_apart(cmd: &mut Command) -> io::Result<()> {
+    own_group(cmd);
+    #[cfg(windows)]
+    {
+        // With a console of its own that nobody sees. (With none at all, each program that it starts would open a window)
+        let flags = windows::CREATE_NEW_PROCESS_GROUP | windows::CREATE_NO_WINDOW;
+        std::os::windows::process::CommandExt::creation_flags(cmd, flags);
+        windows::keep_output_to_ourselves();
+    }
+    cmd.spawn().map(drop)
+}
+
+/// What Windows offers but Rust's own library does not
+#[cfg(windows)]
+mod windows {
+    use std::ffi::c_void;
+    pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
+    pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(which: u32) -> *mut c_void;
+        fn SetHandleInformation(handle: *mut c_void, mask: u32, flags: u32) -> i32;
+        fn GetCurrentProcess() -> *mut c_void;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+        fn GetTokenInformation(token: *mut c_void, class: i32, to: *mut c_void, size: u32, needed: *mut u32) -> i32;
+    }
+
+    /// A program started from here gets our input and output as well, even when it is told to use others. If one that goes on in
+    /// the background held them, whatever reads our output ($x = sandux start) would wait for it to end
+    pub fn keep_output_to_ourselves() {
+        for which in [-10_i32, -11, -12] {
+            // SAFETY: both take any value; for one that is no handle they do nothing
+            unsafe { SetHandleInformation(GetStdHandle(which.cast_unsigned()), 1, 0) };
+        }
+    }
+
+    pub fn is_admin() -> bool {
+        const TOKEN_QUERY: u32 = 8;
+        const TOKEN_ELEVATION: i32 = 20;
+        let (mut token, mut elevated, mut size) = (std::ptr::null_mut(), 0_u32, 0_u32);
+        // SAFETY: the pointers are to variables of ours that are as large as the calls are told, and the token is closed once
+        unsafe {
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) == 0 {
+                return false;
+            }
+            let ok = GetTokenInformation(token, TOKEN_ELEVATION, (&raw mut elevated).cast(), 4, &raw mut size);
+            CloseHandle(token);
+            ok != 0 && elevated != 0
+        }
+    }
+}
+
+/// Does this run as administrator? (Only of interest on Windows)
+pub fn is_admin() -> bool {
+    #[cfg(windows)]
+    return windows::is_admin();
+    #[cfg(not(windows))]
+    false
 }
 
 /// Waits for a program. None: the time was up, and it was stopped. A process in the box can put off answering for as
@@ -308,6 +383,30 @@ pub fn make_private_dir(path: &Path) -> Res<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).about(path.display())?;
     }
     Ok(())
+}
+
+/// Gives a finished file or folder its final name. On Windows a virus scanner that looks at new files gets in the way for a moment
+pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    for _ in 0..20 {
+        match fs::rename(from, to) {
+            Err(e) if cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied => thread::sleep(millis(100)),
+            other => return other,
+        }
+    }
+    fs::rename(from, to)
+}
+
+/// The real path of something. (Windows puts \\?\ before it, which neither people nor all programs understand)
+pub fn real_path(path: &Path) -> io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    if cfg!(windows)
+        && let Some(plain) = real.to_str().and_then(|p| p.strip_prefix(r"\\?\"))
+        && plain.as_bytes().get(1) == Some(&b':')
+        && plain.len() < 250
+    {
+        return Ok(plain.into());
+    }
+    Ok(real)
 }
 
 /// A new folder with a random name, deleted when this is dropped

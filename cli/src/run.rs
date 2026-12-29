@@ -154,6 +154,9 @@ const FOLDER: &str = "/home/agent/.sandux-run";
 impl Sandux {
     pub fn run(&self, args: Vec<String>) -> Res<()> {
         let o = Options::parse(args)?;
+        if sys::find_program("git").is_none() {
+            fail!("git was not found{}", if cfg!(windows) { ". Install it, then open a new terminal: winget install Git.Git" } else { "" });
+        }
         let given = Path::new(&o.repo);
         let Some(top) = answer(git(given).args(["rev-parse", "--show-toplevel"]), None)? else {
             fail!("{} is not inside a git repository", o.repo);
@@ -314,7 +317,7 @@ impl Sandux {
         // Use the diff only if all of it arrived (half of one could still be applied, in part)
         let part = run.dir.join("changes.part");
         if self.take_file(name, &["/usr/local/lib/sandux/export", in_box], &part)? {
-            fs::rename(&part, run.dir.join("changes.patch")).about(part.display())?;
+            sys::rename(&part, &run.dir.join("changes.patch")).about(part.display())?;
             // What could not go into the diff (unreadable files, empty git repositories made in the box and so on)
             run.write_unless_empty("missing.txt", &head("export.err", 8000)?)?;
             run.write_unless_empty("ignored.txt", &head("ignored", 8000)?)?;
@@ -358,7 +361,7 @@ impl Sandux {
         }
         let tmp = TempDir::new_in(&run.dir, "out.")?;
         match self.take_tree(name, "/home/agent/out", &tmp, MAX_PATCH, Some(secs(300))) {
-            Ok(_) => fs::rename(tmp.join("out"), run.dir.join("out")).about(run.dir.display()),
+            Ok(_) => sys::rename(&tmp.join("out"), &run.dir.join("out")).about(run.dir.display()),
             Err(Failure::Message(_)) => {
                 info!("could not take the files that it left in ~/out (at most {} MB)", MAX_PATCH >> 20);
                 Ok(())

@@ -42,7 +42,7 @@ jobs:
           case "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || echo none)" in
             false) echo "::error::$tag has been released already"; exit 1 ;;
             none)
-              gh release create "$tag" --draft --target "$SHA" --title "sandux $tag" --notes "The executable of sandux, for Linux (x86_64 and arm64) and macOS (Apple silicon and Intel).
+              gh release create "$tag" --draft --target "$SHA" --title "sandux $tag" --notes "The executable of sandux, for Windows, macOS (Apple silicon and Intel) and Linux (x86_64 and arm64).
 
           There is no need to download it by hand: see [how to install sandux](https://github.com/$GH_REPO/blob/main/README.en.md)." ;;
           esac
@@ -54,7 +54,7 @@ jobs:
       matrix:
         # The Intel Mac builds for Apple silicon as well (mac-shell.yml tries that on every pull request; those machines are often
         # all taken)
-        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, windows-2025]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     permissions:
@@ -71,9 +71,15 @@ jobs:
       - name: package
         run: |
           cli/package.sh
+          [ "$RUNNER_OS" != Windows ] || exit 0
           mkdir "$RUNNER_TEMP/try" && tar -xzf cli/target/package/sandux-*.tar.gz -C "$RUNNER_TEMP/try" --strip-components=1
           echo "SANDUX_BIN=$RUNNER_TEMP/try/sandux" >> "$GITHUB_ENV"
+      - name: tests without boxes (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: tests\install.ps1 cli\target\package\sandux-windows-x86_64.zip
       - name: tests without boxes
+        if: runner.os != 'Windows'
         run: tests/diff.sh && tests/faults.sh && tests/cp.sh && tests/install.sh
       - name: tests with boxes
         if: runner.os == 'Linux'
@@ -87,7 +93,7 @@ jobs:
         run: |
           # GitHub cannot always be reached at the first try
           for i in 1 2 3 4 5; do
-            if gh release upload "$TAG" cli/target/package/sandux-*.tar.gz* --clobber; then exit 0; fi
+            if gh release upload "$TAG" cli/target/package/sandux-*.* --clobber; then exit 0; fi
             sleep $((i * 10))
           done
           exit 1
@@ -106,5 +112,6 @@ jobs:
         run: |
           mkdir files && cd files && gh release download "$TAG"
           for name in linux-x86_64 linux-aarch64 macos; do sha256sum -c "sandux-$name.tar.gz.sha256"; done
+          sha256sum -c sandux-windows-x86_64.zip.sha256
           gh release edit "$TAG" --draft=false --latest
           echo "https://github.com/$GH_REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
