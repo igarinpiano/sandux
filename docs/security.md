@@ -75,7 +75,7 @@ IPv6 では、どちらのモードでも外へ出しません。家庭内LANの
 | Intel の Mac + Docker（Colima） | GitHub の Mac で、ビルド・基本の動作確認・遮断の実測 |
 | Mac の Safari と Chrome | 画面まわりを変えるたびに、GitHub の Mac で、本物のブラウザに実際のキーを送って確認（箱の代わりに偽の画面を使う） |
 
-**まだ確かめていないこと**: Mac で、箱を動かしたまま実際に別の Wi-Fi に移ったときの合わせ直し（Linux では CI で確認）。Docker Desktop と OrbStack。GitHub Codespaces で、画面が開くことと遮断（入れるところと `sandux pull` は確認）。
+**まだ確かめていないこと**: Mac で、箱を動かしたまま実際に別の Wi-Fi に移ったときの合わせ直し（Linux では CI で確認）。Docker Desktop と OrbStack。GitHub Codespaces での遮断（画面が開いて操作できることは確認）。
 
 ## 見つけた問題を知らせる
 

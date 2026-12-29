@@ -41,7 +41,7 @@ The name is Sandbox + Linux.
 - **Mac (Apple silicon, macOS 26 or later):** download the file ending in `installer-signed.pkg` from the [Apple container releases](https://github.com/apple/container/releases/latest), install it, and run `container system start`. When it asks whether to install the recommended kernel (about 700 MB), press `Enter`; boxes cannot run without it.
 - **Other Macs:** install Docker Desktop, OrbStack or Colima, start it, and give it at least 4 GB of memory.
 - **Linux:** install Docker or Podman. For Docker, [make it work without `sudo`](https://docs.docker.com/engine/install/linux-postinstall/).
-- **GitHub Codespaces:** the default environment already has Docker, so go on to step 2. To open the box's screen, `Ctrl`-click (`Cmd`-click on a Mac) the `screen:` address in the terminal, and keep the forwarded port **Private**. Installing and `sandux pull` are known to work there; the screen has not been tested yet.
+- **GitHub Codespaces:** the default environment already has Docker, so go on to step 2. To open the box's screen, `Ctrl`-click (`Cmd`-click on a Mac) the `screen:` address in the terminal, and keep the forwarded port **Private**. The box's screen is known to work there; the network blocking has not been tested there yet (`sandux test-net` tests it).
 
 **2. Install Sandux.** From here on, it is the same everywhere. It needs no admin rights and does not touch your shell settings.
 
