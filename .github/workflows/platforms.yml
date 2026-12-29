@@ -1,70 +1,43 @@
 name: platforms
-# Temporary: tries what has been published, on Windows, the way the README says
+# Temporary: does sandux pull ever hang on Windows?
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  published:
+  pull:
     runs-on: windows-2025
-    timeout-minutes: 18
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        how: [plain, as-before]
+        n: [1, 2, 3, 4, 5, 6]
     defaults:
       run:
         shell: powershell
-    env:
-      SANDUX_NO_OPEN: 1
     steps:
       - name: install
-        run: |
-          irm https://raw.githubusercontent.com/igarinpiano/sandux/main/install.ps1 | iex
-          sandux version
-          Add-Content $env:GITHUB_PATH "$env:LOCALAPPDATA\Programs\sandux\bin"
+        run: irm https://raw.githubusercontent.com/igarinpiano/sandux/main/install.ps1 | iex
       - name: pull
-        timeout-minutes: 5
-        run: sandux pull
-      - name: use
-        timeout-minutes: 4
+        timeout-minutes: 7
         run: |
-          $ErrorActionPreference = 'Continue'
+          $env:PATH += ";$env:LOCALAPPDATA\Programs\sandux\bin"
+          [IO.File]::WriteAllText("$PWD\before.ps1", @'
+          $ErrorActionPreference = 'stop'
+          sandux pull 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 8; "exit $LASTEXITCODE"
           wslc run --rm --entrypoint claude sandux:latest --version
-          sandux start --name lab | ForEach-Object { $_ -replace '^password:.*', 'password: (hidden)' }
-          sandux list
-          git init -q repo; [IO.File]::WriteAllText("$PWD\repo\a.txt", "old`n"); cd repo; git add a.txt; git -c user.name=t -c user.email=t@example.invalid commit -qm init
-          sandux run --timeout 3 --command 'echo new > a.txt'
-          'y' | sandux apply; "a.txt: $(Get-Content a.txt)"
-          exit 0
-      - name: test-net
-        timeout-minutes: 4
-        run: sandux test-net
-      - name: update
-        timeout-minutes: 4
-        run: sandux update
-      - name: uninstall
-        timeout-minutes: 3
-        run: |
-          $ErrorActionPreference = 'Continue'
-          sandux uninstall --dry-run
-          sandux uninstall --yes; "exit $LASTEXITCODE"
-          Start-Sleep 5
-          "left: $(@(Get-ChildItem "$env:LOCALAPPDATA\sandux", "$env:LOCALAPPDATA\Programs\sandux", "$env:TEMP\sandux*" -ErrorAction SilentlyContinue).Count) files"
-          "on the PATH: $([Environment]::GetEnvironmentVariable('Path', 'User') -match 'sandux')"
-          "boxes: $(@(wslc list --all --quiet).Count), images: $(@(wslc image list --quiet).Count)"
-          exit 0
-  # Whatever reads the output goes away halfway (sandux pull | select -First 1). Does it end?
-  reader-goes-away:
-    runs-on: windows-2025
-    timeout-minutes: 12
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - name: try
-        run: |
-          irm https://raw.githubusercontent.com/igarinpiano/sandux/main/install.ps1 | iex
-          foreach ($what in "sandux pull", "wslc pull ghcr.io/igarinpiano/sandux:20261229-c21b8bd") {
-            $w = [Diagnostics.Stopwatch]::StartNew()
-            $p = Start-Process -PassThru -NoNewWindow powershell -ArgumentList '-NoProfile', '-Command', "`"$what | Select-Object -First 1`""; $null = $p.Handle
-            "$what`: $(if ($p.WaitForExit(200000)) { "ends with $($p.ExitCode)" } else { 'HANGS' }) after $([int]$w.Elapsed.TotalSeconds) s"
-            Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(wslc|sandux)\.exe' } | ForEach-Object { "   $($_.ProcessId) $($_.CommandLine)"; Stop-Process -Id $_.ProcessId -Force }
+          wslc image list --format json
+          '@)
+          [IO.File]::WriteAllText("$PWD\plain.ps1", "sandux pull`n`"exit `$LASTEXITCODE`"")
+          $file = if ('${{ matrix.how }}' -eq 'plain') { 'plain.ps1' } else { 'before.ps1' }
+          $w = [Diagnostics.Stopwatch]::StartNew()
+          $p = Start-Process -PassThru -NoNewWindow powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $file -RedirectStandardOutput o.txt -RedirectStandardError e.txt; $null = $p.Handle
+          while (-not $p.WaitForExit(20000)) {
+            $t = [int]$w.Elapsed.TotalSeconds
+            $running = (Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(wslc|sandux)\.exe' } | ForEach-Object { ($_.CommandLine -replace '.*(wslc|sandux)(\.exe)?"?', '$1') -replace '(.{70}).*', '$1' }) -join ' ; '
+            $disk = [Math]::Round((Get-ChildItem "$env:LOCALAPPDATA\wslc" -Recurse -Filter *.vhdx | Measure-Object Length -Sum).Sum / 1MB)
+            Write-Host "$t s: disk $disk MB; $running"
+            if ($t -gt 330) { 'HANGS'; Get-Content o.txt, e.txt | Select-Object -Last 15; wslc list; Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'wsl|sandux|vmmem' } | ForEach-Object { "$($_.ProcessId) <- $($_.ParentProcessId) $($_.Name) $($_.CommandLine)" }; exit 1 }
           }
-          exit 0
+          "ends with $($p.ExitCode) after $([int]$w.Elapsed.TotalSeconds) s"; Get-Content o.txt, e.txt | Select-Object -Last 6; exit 0
