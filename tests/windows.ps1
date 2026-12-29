@@ -1,10 +1,12 @@
 # The basics on Windows, with wslc: a box starts, can be used, and is cut off. (What basic.sh does elsewhere, and what is
 # different on Windows.) Needs an image (sandux pull or build). Takes about 4 minutes.
-#   pwsh tests\windows.ps1 [-Sandux PATH] [-NoNet] [-Browser]
+#   pwsh tests\windows.ps1 [-Sandux PATH] [-Part All|Stop|Rest] [-NoNet] [-Browser]
+#     -Part      Stop: only up to where a box that was used a lot is stopped, the virtual machine of wslc ends, and the box resumes.
+#                Rest: everything but the end of that machine (for a wslc that is set to keep it). Together they are All
 #     -NoNet     without sandux test-net at the end
 #     -Browser   also checks that the screen opens in Edge (closes all windows of Edge before)
 # Prints the results as "OK/NG ..." lines. Exits with 1 if there is any NG
-param([string]$Sandux = "$PSScriptRoot\..\cli\target\release\sandux.exe", [switch]$NoNet, [switch]$Browser)
+param([string]$Sandux = "$PSScriptRoot\..\cli\target\release\sandux.exe", [ValidateSet('All', 'Stop', 'Rest')][string]$Part = 'All', [switch]$NoNet, [switch]$Browser)
 $ErrorActionPreference = 'Continue'; $PSNativeCommandUseErrorActionPreference = $false
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $S = (Resolve-Path $Sandux).Path
@@ -29,10 +31,12 @@ $t = Join-Path ([IO.Path]::GetTempPath()) "sandux test $PID"; New-Item -ItemType
 Write-Host "### $([Environment]::OSVersion.VersionString), $(wslc version), PowerShell $($PSVersionTable.PSVersion)"
 try {
   # A wslc that never answers: sandux list has to say so, after two minutes. Meanwhile the other tests go on
-  $stuck = New-Item -ItemType Directory "$t\stuck"
-  powershell.exe -NoProfile -Command "Add-Type -TypeDefinition 'class P { static void Main() { System.Threading.Thread.Sleep(900000); } }' -OutputType ConsoleApplication -OutputAssembly '$stuck\wslc.exe'"
-  $path = $env:PATH; $env:PATH = "$stuck;$path"
-  $list = Start-Process -PassThru -WindowStyle Hidden $S 'list' -RedirectStandardError "$stuck\says"; $null = $list.Handle; $env:PATH = $path
+  if ($Part -ne 'Stop') {
+    $stuck = New-Item -ItemType Directory "$t\stuck"
+    powershell.exe -NoProfile -Command "Add-Type -TypeDefinition 'class P { static void Main() { System.Threading.Thread.Sleep(900000); } }' -OutputType ConsoleApplication -OutputAssembly '$stuck\wslc.exe'"
+    $path = $env:PATH; $env:PATH = "$stuck;$path"
+    $list = Start-Process -PassThru -WindowStyle Hidden $S 'list' -RedirectStandardError "$stuck\says"; $null = $list.Handle; $env:PATH = $path
+  }
 
   Write-Host '### A box'
   Check 'it starts' (Run start --name $name); Show $out
@@ -67,31 +71,34 @@ try {
 
   Write-Host '### Stop and resume'
   Check 'it stops' (Run stop $name)
-  # With nothing left to run, wslc ends its virtual machine after 30 seconds, as it does when a box is resumed on another day
-  foreach ($i in 1..90) { $on = Get-Process vmmemwslc* -ErrorAction SilentlyContinue; if (-not $on) { break }; Start-Sleep 1 }
-  $script:out = "$on"; Check "the virtual machine of wslc ends ($i s)" (-not $on)
-  # When it has not, wslc may never answer again (seen once, in wslc 3.0.5), and everything below would wait for it
-  if ($on) { throw 'the tests end here, because wslc is stuck' }
+  # With nothing left to run, wslc ends its virtual machine after 30 seconds, as it does when a box is resumed on another day.
+  # Now and then it does not get to the end of that, and then never answers again (docs/development.md). All below would wait for it
+  if ($Part -ne 'Rest') {
+    foreach ($i in 1..90) { $on = Get-Process vmmemwslc* -ErrorAction SilentlyContinue; if (-not $on) { break }; Start-Sleep 1 }
+    $script:out = "$on"; Check "the virtual machine of wslc ends ($i s)" (-not $on)
+    if ($on) { throw 'the tests end here, because wslc is stuck' }
+  }
   # From a window of its own, which closes when it is done. The box has to go on without it
   $ended = Window $S 'start', '--name', $name; Start-Sleep 45
-  $script:out = & $S list | Out-String; Check 'the box resumes in a new one, and goes on when the window is closed' ($ended -and $out -match "(?m)^$box .*running")
+  $script:out = & $S list | Out-String; Check 'the box resumes, and goes on when the window is closed' ($ended -and $out -match "(?m)^$box .*running")
   Check 'the files are still there' ((Ex ls /work/in) -match 'b\.txt'); Check 'and the allowlist' ((Reach example.com) -eq '200')
   Check 'reset deletes it' ((Run reset $name) -and (Boxes) -eq $others -and -not (Test-Path "$env:LOCALAPPDATA\sandux\$box"))
 
-  Write-Host '### run, diff, apply'
-  git init -q "$t\repo"; [IO.File]::WriteAllText("$t\repo\a.txt", "old`n"); git -C "$t\repo" add a.txt
-  git -C "$t\repo" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm init
-  # What an AI could try with the rights that wslc needs at the start: all of it has to fail
-  $try = 'unshare -Ur true && echo namespaces > ~/out/r.txt; unshare -Urm --propagation unchanged sh -c "mount -t tmpfs x /mnt" 2>> ~/out/r.txt && echo MOUNTED >> ~/out/r.txt; echo new > a.txt; echo x > b.sh'
-  Check 'run ends well' (Run run --repo "$t\repo" --timeout 3 --command $try); $id = if ($out -match '(?m)^run: ([0-9-]+) ') { $Matches[1] }
-  Check 'it warns about the script' ($out -match 'shell script: b\.sh')
-  $script:out = Get-Content -Raw "$env:LOCALAPPDATA\sandux\runs\$id\out\r.txt"; Check 'nothing can be mounted in a box, not even in a user namespace' ($out -match 'namespaces' -and $out -match 'mount' -and $out -notmatch 'MOUNTED')
-  # From the PowerShell that is part of Windows, in a terminal set to UTF-8: it puts a mark before the y
-  $script:out = powershell -NoProfile -Command "chcp 65001 > `$null; [Console]::InputEncoding = [Text.Encoding]::UTF8; 'y' | & '$S' apply $id" | Out-String
-  Check 'apply takes the changes in' ((Get-Content "$t\repo\a.txt") -eq 'new' -and (Get-Content "$t\repo\b.sh") -eq 'x')
-  Run runs rm $id | Out-Null; Check 'no box is left' ((Boxes) -eq $others)
-  # Ctrl-C, in a window of its own (it reaches everything in the same one)
-  Set-Content "$t\ctrl-c.ps1" @'
+  if ($Part -ne 'Stop') {
+    Write-Host '### run, diff, apply'
+    git init -q "$t\repo"; [IO.File]::WriteAllText("$t\repo\a.txt", "old`n"); git -C "$t\repo" add a.txt
+    git -C "$t\repo" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm init
+    # What an AI could try with the rights that wslc needs at the start: all of it has to fail
+    $try = 'unshare -Ur true && echo namespaces > ~/out/r.txt; unshare -Urm --propagation unchanged sh -c "mount -t tmpfs x /mnt" 2>> ~/out/r.txt && echo MOUNTED >> ~/out/r.txt; echo new > a.txt; echo x > b.sh'
+    Check 'run ends well' (Run run --repo "$t\repo" --timeout 3 --command $try); $id = if ($out -match '(?m)^run: ([0-9-]+) ') { $Matches[1] }
+    Check 'it warns about the script' ($out -match 'shell script: b\.sh')
+    $script:out = Get-Content -Raw "$env:LOCALAPPDATA\sandux\runs\$id\out\r.txt"; Check 'nothing can be mounted in a box, not even in a user namespace' ($out -match 'namespaces' -and $out -match 'mount' -and $out -notmatch 'MOUNTED')
+    # From the PowerShell that is part of Windows, in a terminal set to UTF-8: it puts a mark before the y
+    $script:out = powershell -NoProfile -Command "chcp 65001 > `$null; [Console]::InputEncoding = [Text.Encoding]::UTF8; 'y' | & '$S' apply $id" | Out-String
+    Check 'apply takes the changes in' ((Get-Content "$t\repo\a.txt") -eq 'new' -and (Get-Content "$t\repo\b.sh") -eq 'x')
+    Run runs rm $id | Out-Null; Check 'no box is left' ((Boxes) -eq $others)
+    # Ctrl-C, in a window of its own (it reaches everything in the same one)
+    Set-Content "$t\ctrl-c.ps1" @'
 param($S, $t)
 Add-Type -Name Console -Namespace Win -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool GenerateConsoleCtrlEvent(uint e, uint g); [DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(IntPtr h, bool add);'
 $p = Start-Process -NoNewWindow -PassThru -FilePath $S -ArgumentList 'run', '--repo', "`"$t\repo`"", '--timeout', '3', '--command', '"echo half > a.txt; sleep 600"' -RedirectStandardOutput "$t\c-out" -RedirectStandardError "$t\c-err"
@@ -100,29 +107,30 @@ foreach ($i in 1..60) { if ((Get-Content -Raw "$t\c-err") -match 'is working in'
 Start-Sleep 5; [Win.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $true); [Win.Console]::GenerateConsoleCtrlEvent(0, 0)
 $ended = $p.WaitForExit(90000); Set-Content "$t\c-code" "$ended $($p.ExitCode)"
 '@
-  $null = Window pwsh '-NoProfile', '-File', "`"$t\ctrl-c.ps1`"", "`"$S`"", "`"$t`""
-  $script:out = (Get-Content -Raw "$t\c-code", "$t\c-err", "$t\c-out") -join "`n"; $id = if ($out -match '(?m)^run: ([0-9-]+) ') { $Matches[1] }
-  Check 'Ctrl-C stops the work and takes what is there' ($out -match '^True 0' -and $out -match '\(interrupted' -and (Get-Content -Raw "$env:LOCALAPPDATA\sandux\runs\$id\changes.patch") -match '\+half')
-  Run runs rm $id | Out-Null; Check 'and leaves no box' ((Boxes) -eq $others)
+    $null = Window pwsh '-NoProfile', '-File', "`"$t\ctrl-c.ps1`"", "`"$S`"", "`"$t`""
+    $script:out = (Get-Content -Raw "$t\c-code", "$t\c-err", "$t\c-out") -join "`n"; $id = if ($out -match '(?m)^run: ([0-9-]+) ') { $Matches[1] }
+    Check 'Ctrl-C stops the work and takes what is there' ($out -match '^True 0' -and $out -match '\(interrupted' -and (Get-Content -Raw "$env:LOCALAPPDATA\sandux\runs\$id\changes.patch") -match '\+half')
+    Run runs rm $id | Out-Null; Check 'and leaves no box' ((Boxes) -eq $others)
 
-  if ($Browser) {
-    Write-Host '### The browser of Windows'
-    # One that is already running takes the address over, and then no process shows it
-    Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
-    Remove-Item Env:SANDUX_NO_OPEN; Run start --name $name | Out-Null; $env:SANDUX_NO_OPEN = '1'
-    $url = if ($out -match '(?m)^screen: *(\S+)') { $Matches[1] }; $opened = $null
-    foreach ($i in 1..20) {
-      $opened = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match [regex]::Escape($url) -and $_.Name -notmatch 'pwsh|powershell|rundll32' } | Select-Object -First 1
-      if ($opened) { break }; Start-Sleep 1
+    if ($Browser) {
+      Write-Host '### The browser of Windows'
+      # One that is already running takes the address over, and then no process shows it
+      Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
+      Remove-Item Env:SANDUX_NO_OPEN; Run start --name $name | Out-Null; $env:SANDUX_NO_OPEN = '1'
+      $url = if ($out -match '(?m)^screen: *(\S+)') { $Matches[1] }; $opened = $null
+      foreach ($i in 1..20) {
+        $opened = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match [regex]::Escape($url) -and $_.Name -notmatch 'pwsh|powershell|rundll32' } | Select-Object -First 1
+        if ($opened) { break }; Start-Sleep 1
+      }
+      Check "the screen opened in $($opened.Name), with its whole address" $opened; Run reset $name | Out-Null
     }
-    Check "the screen opened in $($opened.Name), with its whole address" $opened; Run reset $name | Out-Null
+    # One watches the network for each box, and looks every 10 seconds whether that is still there
+    foreach ($i in 1..30) { $left = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "__follow $box" }); if (-not $left) { break }; Start-Sleep 1 }
+    Check 'no program is left in the background' (-not $left)
+    $ended = $list.WaitForExit(130000); $script:out = Get-Content -Raw "$stuck\says"
+    Check 'when wslc does not answer, sandux says so' ($ended -and $list.ExitCode -ne 0 -and $out -match 'wslc does not answer')
+    if (-not $NoNet) { & $S test-net; Check 'test-net' ($LASTEXITCODE -eq 0) }
   }
-  # One watches the network for each box, and looks every 10 seconds whether that is still there
-  foreach ($i in 1..30) { $left = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "__follow $box" }); if (-not $left) { break }; Start-Sleep 1 }
-  Check 'no program is left in the background' (-not $left)
-  $ended = $list.WaitForExit(130000); $script:out = Get-Content -Raw "$stuck\says"
-  Check 'when wslc does not answer, sandux says so' ($ended -and $list.ExitCode -ne 0 -and $out -match 'wslc does not answer')
-  if (-not $NoNet) { & $S test-net; Check 'test-net' ($LASTEXITCODE -eq 0) }
   $complete = $true
 } catch { $script:out = "$_ $($_.ScriptStackTrace)" } finally {
   if ((Boxes) -match $box) { & $S reset $name 2>&1 | Out-Null }

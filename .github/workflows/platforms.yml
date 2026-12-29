@@ -22,9 +22,17 @@ env:
 
 jobs:
   # From PowerShell, with the wslc that comes with WSL
+  # Windows now and then does not get the virtual machine of wslc to its end after the last box has stopped, and then wslc never
+  # answers again (docs/development.md). So windows-stop tries that with the settings that everybody has, and fails when it happens.
+  # In the other one the machine does not end, so that all the rest of the tests is not lost with it
   windows:
+    name: ${{ matrix.name }}
     runs-on: windows-2025
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [windows, windows-stop]
     defaults:
       run:
         shell: pwsh
@@ -34,8 +42,14 @@ jobs:
           git init -q --object-format=sha256 .
           git fetch -q --depth=1 "https://github.com/$env:REPO" $env:SHA; git checkout -q FETCH_HEAD; git log --oneline -1
           if ($LASTEXITCODE) { exit 1 }
+      - name: keep the virtual machine of wslc
+        if: ${{ matrix.name == 'windows' }}
+        run: |
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\wslc" | Out-Null
+          "session:`n  idleTimeout: 2000000" | Set-Content "$env:LOCALAPPDATA\wslc\settings.yaml"
       # The tests run in threads of their own. Give those as much room as sandux itself has (main.rs)
       - name: unit tests
+        if: ${{ matrix.name == 'windows' }}
         env:
           RUST_MIN_STACK: 67108864
         run: cd cli; cargo test --locked; exit $LASTEXITCODE
@@ -47,12 +61,17 @@ jobs:
           echo "SANDUX_BIN=$(cygpath -w "$PWD/cli/target/package/sandux-windows-x86_64/sandux.exe")" >> "$GITHUB_ENV"
       - name: build
         run: wslc version; & $env:SANDUX_BIN build; exit $LASTEXITCODE
+      - name: a box that was used a lot stops, and resumes in a new virtual machine
+        if: ${{ matrix.name == 'windows-stop' }}
+        timeout-minutes: 10
+        run: tests\windows.ps1 -Sandux $env:SANDUX_BIN -Part Stop
       - name: tests
+        if: ${{ matrix.name == 'windows' }}
         timeout-minutes: 15
-        run: tests\windows.ps1 -Sandux $env:SANDUX_BIN -Browser
+        run: tests\windows.ps1 -Sandux $env:SANDUX_BIN -Part Rest -Browser
       # The image that has been published, with Claude Code on top
       - name: pull
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.name == 'windows' }}
         timeout-minutes: 8
         run: |
           & $env:SANDUX_BIN pull; if ($LASTEXITCODE) { exit 1 }
@@ -60,7 +79,7 @@ jobs:
           if ($v -match 'Claude Code') { "OK    sandux pull ($v)" } else { "NG    sandux pull: $v"; exit 1 }
       # The last one from before sandux knew wslc
       - name: an image that is too old
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.name == 'windows' }}
         timeout-minutes: 6
         run: |
           $env:SANDUX_IMAGE = 'ghcr.io/igarinpiano/sandux:20261229-c21b8bd'; wslc pull -q $env:SANDUX_IMAGE
@@ -68,12 +87,12 @@ jobs:
           if ($refused -and -not (& $env:SANDUX_BIN list)) { 'OK    it is refused, and leaves no box' } else { "NG    it is not refused`n$out"; exit 1 }
           wslc image rm $env:SANDUX_IMAGE
       - name: install test (PowerShell 7)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.name == 'windows' }}
         timeout-minutes: 8
         run: tests\install.ps1 cli\target\package\sandux-windows-x86_64.zip
       # The one on this machine is too old to know the format that winget-pkgs asks for
       - name: the newest winget
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.name == 'windows' }}
         timeout-minutes: 5
         shell: powershell
         run: |
@@ -84,12 +103,12 @@ jobs:
           Get-ChildItem "$t\needs\x64" | ForEach-Object { Add-AppxPackage $_.FullName }
           Add-AppxPackage "$t\winget.msixbundle" -ForceApplicationShutdown; winget --version
       - name: winget
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.name == 'windows' }}
         timeout-minutes: 6
         run: tests\winget.ps1 cli\target\package
       # This really deletes boxes and images, so run it after all the other tests
       - name: install and uninstall test (the PowerShell that is part of Windows)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.name == 'windows' }}
         timeout-minutes: 8
         shell: powershell
         run: tests\install.ps1 cli\target\package\sandux-windows-x86_64.zip -Uninstall
