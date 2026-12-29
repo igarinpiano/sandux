@@ -48,6 +48,7 @@ jobs:
       - name: build
         run: wslc version; & $env:SANDUX_BIN build; exit $LASTEXITCODE
       - name: tests
+        timeout-minutes: 15
         run: tests\windows.ps1 -Sandux $env:SANDUX_BIN -Browser
       - name: install test (PowerShell 7)
         if: ${{ !cancelled() }}

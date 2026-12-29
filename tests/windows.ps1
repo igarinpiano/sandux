@@ -18,6 +18,9 @@ function Run { $script:out = & $S @args 2>&1 | Out-String; $LASTEXITCODE -eq 0 }
 # Runs a command in the box like the AI would: under the same restrictions (agent() in cli/src/engine.rs)
 $drop = '/usr/bin/setpriv', '--reuid=agent', '--regid=agent', '--init-groups', '--inh-caps=-all', '--ambient-caps=-all', '--bounding-set=-all', '--no-new-privs', '--seccomp-filter', '/etc/sandux/no-vsock.bpf', '--'
 function Ex { wslc exec --user root $box /usr/bin/env HOME=/home/agent USER=agent LOGNAME=agent @drop @args 2>&1 | Out-String }
+# Runs a program in a window of its own, which closes when it is done. (Start-Process -Wait would also wait for all programs that it
+# started, and one of sandux's goes on for as long as the box does)
+function Window($file, $arguments) { (Start-Process -PassThru -FilePath $file -ArgumentList $arguments).WaitForExit(180000) }
 function Reach($site) { (Ex curl -s -o /dev/null --max-time 20 -w '%{http_connect}' "https://$site/").Trim() }
 function Boxes { @(& $S list | ForEach-Object { ($_ -split ' ')[0] } | Sort-Object) -join ' ' }
 
@@ -62,9 +65,8 @@ try {
   # As after a restart of Windows: the virtual machine that wslc runs boxes in is new
   wslc system session terminate 2>&1 | Out-Null
   $script:out = & $S list | Out-String; Check 'when the virtual machine of wslc has ended, the box is stopped' ($out -match "(?m)^$box .*stopped")
-  # From a window of its own, which closes when it is done
-  Start-Process -Wait -FilePath $S -ArgumentList 'start', '--name', $name; Start-Sleep 40      # (wslc ends that machine 30 seconds after the last use)
-  $script:out = & $S list | Out-String; Check 'it resumes, and goes on when the window is closed' ($out -match "(?m)^$box .*running" -and (Ex ls /work/in) -match 'b\.txt')
+  $ended = Window $S 'start', '--name', $name; Start-Sleep 40      # (wslc ends that machine 30 seconds after the last use)
+  $script:out = & $S list | Out-String; Check 'it resumes, and goes on when the window is closed' ($out -match "(?m)^$box .*running" -and $ended -and (Ex ls /work/in) -match 'b\.txt')
   Check 'reset deletes it' ((Run reset $name) -and (Boxes) -eq $others -and -not (Test-Path "$env:LOCALAPPDATA\sandux\$box"))
 
   Write-Host '### run, diff, apply'
@@ -88,7 +90,7 @@ foreach ($i in 1..60) { if ((Get-Content -Raw "$t\c-err") -match 'is working in'
 Start-Sleep 5; [Win.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $true); [Win.Console]::GenerateConsoleCtrlEvent(0, 0)
 $ended = $p.WaitForExit(90000); Set-Content "$t\c-code" "$ended $($p.ExitCode)"
 '@
-  Start-Process -Wait -FilePath pwsh -ArgumentList '-NoProfile', '-File', "`"$t\ctrl-c.ps1`"", "`"$S`"", "`"$t`""
+  $null = Window pwsh '-NoProfile', '-File', "`"$t\ctrl-c.ps1`"", "`"$S`"", "`"$t`""
   $script:out = (Get-Content -Raw "$t\c-code", "$t\c-err", "$t\c-out") -join "`n"; $id = if ($out -match '(?m)^run: ([0-9-]+) ') { $Matches[1] }
   Check 'Ctrl-C stops the work and takes what is there' ($out -match '^True 0' -and $out -match '\(interrupted' -and (Get-Content -Raw "$env:LOCALAPPDATA\sandux\runs\$id\changes.patch") -match '\+half')
   Run runs rm $id | Out-Null; Check 'and leaves no box' ((Boxes) -eq $others)
