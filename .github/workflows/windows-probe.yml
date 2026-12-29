@@ -1,0 +1,117 @@
+name: windows-probe
+# Temporary: finds out how wslc behaves. To be removed before this is merged
+on:
+  pull_request:
+    paths: [".github/workflows/windows-probe.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: windows-probe-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      I: ghcr.io/igarinpiano/sandux:latest
+      WSL_UTF8: 1
+    steps:
+      - name: versions
+        run: |
+          wsl --version
+          Get-Command wslc, container, docker, podman, git, tar -All -ErrorAction SilentlyContinue | ForEach-Object Source
+          wslc version; wslc system info --format json
+          wslc --help; wslc run --help
+          exit 0
+      - name: pull
+        run: |
+          Measure-Command { wslc pull $env:I | Select-Object -Last 2 | Out-Host } | ForEach-Object TotalSeconds
+          "exit $LASTEXITCODE"; wslc image list --format json; wslc image inspect $env:I --format 0 | Select-Object -First 5
+          exit 0
+      - name: network without the firewall
+        run: |
+          mkdir web | Out-Null; 'windows-loopback' > web/index.html
+          Start-Process python -ArgumentList '-m','http.server','18080','--bind','127.0.0.1','--directory','web' -WindowStyle Hidden
+          Start-Process python -ArgumentList '-m','http.server','18081','--bind','0.0.0.0','--directory','web' -WindowStyle Hidden
+          Start-Sleep 3
+          $mine = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -notmatch '^(127|169\.254)\.').IPAddress -join ' '
+          "Windows: $mine"
+          $script = @'
+          cat /etc/resolv.conf /etc/hosts /proc/net/route; hostname -I; uname -r
+          for n in host.wslc.internal host.docker.internal gateway.docker.internal; do echo "$n: $(getent ahostsv4 $n | head -1)"; done
+          gw=$(python3 -c 'import socket,struct
+          for l in open("/proc/net/route").read().split("\n")[1:]:
+            f=l.split()
+            if f and f[1]=="00000000": print(socket.inet_ntoa(struct.pack("<L",int(f[2],16))))' | head -1)
+          h=$(getent ahostsv4 host.wslc.internal | head -1 | cut -d" " -f1)
+          for a in $h $gw 127.0.0.1 $@; do for p in 18080 18081; do echo "$a:$p -> $(curl -sS -m 5 http://$a:$p/ 2>&1 | tr -d "\0\r" | head -c 90)"; done; done
+          curl -sS -m 8 -o /dev/null -w "internet %{http_code}\n" https://example.com
+          '@ -replace "`r", ''
+          wslc run --rm --entrypoint bash $env:I -c $script - $mine.Split(' ')
+          exit 0
+      - name: privileges
+        run: |
+          $caps = 'NET_ADMIN','SETUID','SETGID','SETPCAP','CHOWN','DAC_OVERRIDE','FOWNER'
+          $script = 'grep -E "^Cap(Bnd|Eff)|Seccomp|NoNew" /proc/self/status | tr "\n" " "; echo; cat /proc/sys/user/max_user_namespaces; setpriv --reuid=agent --regid=agent --init-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs unshare -U true; echo "user namespace: $?"; setpriv --reuid=agent --regid=agent --init-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs --seccomp-filter /etc/sandux/no-vsock.bpf -- unshare -Um sh -c "mount -t tmpfs x /mnt && echo mounted"; ls /dev; mount | cut -c1-140'
+          foreach ($more in @(), @('SYS_ADMIN')) {
+            "=== with $more"
+            $a = ($caps + $more) | ForEach-Object { '--cap-add'; $_ }
+            wslc run --rm --cap-drop ALL @a --entrypoint sh $env:I -c $script
+          }
+          exit 0
+      - name: a real box
+        run: |
+          $caps = 'NET_ADMIN','SETUID','SETGID','SETPCAP','CHOWN','DAC_OVERRIDE','FOWNER' | ForEach-Object { '--cap-add'; $_ }
+          "SANDUX_VNC_PASSWORD=abcd1234" | Set-Content -NoNewline env.txt
+          foreach ($more in @(), @('--cap-add','SYS_ADMIN')) {
+            $n = "box$($more.Count)"; $port = 6080 + $more.Count
+            "=== $n $more"
+            wslc run --detach --name $n --env-file env.txt --publish "127.0.0.1:${port}:6080" --cpus 4 --memory 6G --env SANDUX_MODE=research --hostname sandux --cap-drop ALL @caps @more $env:I
+            "exit $LASTEXITCODE"
+            foreach ($i in 1..30) { try { $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$port/vnc.html"; "page $($r.StatusCode) after $i"; break } catch { Start-Sleep 1 } }
+            wslc logs $n
+            $drop = '/usr/bin/setpriv','--reuid=agent','--regid=agent','--init-groups','--inh-caps=-all','--ambient-caps=-all','--bounding-set=-all','--no-new-privs','--seccomp-filter','/etc/sandux/no-vsock.bpf','--'
+            wslc exec --user root $n /usr/bin/env HOME=/home/agent USER=agent @drop bash -c 'cd; playwright-cli open https://example.com 2>&1 | head -20; sleep 2; ps -eo args | grep "[c]hromium.*--type=\|[c]hromium/chromium " | cut -c1-150 | head -5; for p in $(pgrep chromium | head -20); do readlink /proc/$p/ns/user; done | sort | uniq -c; playwright-cli close'
+            $h = (wslc exec --user root $n sh -c 'getent ahostsv4 host.wslc.internal | head -1 | cut -d" " -f1')
+            "host.wslc.internal is $h"
+            wslc exec --user root $n /usr/bin/env HOME=/home/agent USER=agent @drop /usr/local/lib/sandux/nettest --host "${h}:18080" --host "gateway:18081"
+          }
+          wslc ps -a --format json; wslc inspect box0; wslc container list --quiet; wslc network inspect bridge
+          exit 0
+      - name: passing data, exit codes, errors
+        run: |
+          $b = [byte[]]::new(3000000); [Random]::new(1).NextBytes($b); [IO.File]::WriteAllBytes("$PWD\in.bin", $b)
+          (Get-FileHash in.bin).Hash.ToLower()
+          cmd /c "wslc exec -i box0 sha256sum < in.bin"
+          cmd /c "wslc exec -i box0 sh -c ""cat > /tmp/in.bin"" < in.bin"; "exit $LASTEXITCODE"
+          cmd /c "wslc exec box0 cat /tmp/in.bin > out.bin"; (Get-FileHash out.bin).Hash.ToLower()
+          wslc exec box0 sh -c 'echo to-err >&2; exit 7' 2>$null; "exit $LASTEXITCODE"
+          wslc exec box0 printf '%s|' 'a b' 'c"d' '' 'e\f' '日本語'; ""
+          Measure-Command { 1..10 | ForEach-Object { wslc exec box0 true } } | ForEach-Object TotalSeconds
+          "== same name"; wslc run --detach --name box0 --entrypoint true $env:I; "exit $LASTEXITCODE"
+          "== same port"; wslc run --detach --name other --publish 127.0.0.1:6080:6080 $env:I; "exit $LASTEXITCODE"; wslc ps -a --format json | Select-String other
+          "== no such box"; wslc inspect nobox; "exit $LASTEXITCODE"
+          "== passing a variable by name"; $env:SECRET_X = 'from-outside'; wslc run --rm --env SECRET_X --entrypoint sh $env:I -c 'echo "got $SECRET_X"'
+          "== stop and start"; wslc stop box0; "exit $LASTEXITCODE"; wslc start box0; "exit $LASTEXITCODE"; Start-Sleep 8
+          (Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 http://127.0.0.1:6080/vnc.html).StatusCode
+          netstat -ano | Select-String ':608[0-9]'
+          "== remove"; wslc rm -f box0 box2; "exit $LASTEXITCODE"; wslc image prune --help
+          exit 0
+      - name: adding Claude Code
+        run: |
+          git init -q --object-format=sha256 src; cd src
+          git fetch -q --depth=1 "https://github.com/${{ github.repository }}" ${{ github.event.pull_request.head.sha }}; git checkout -q FETCH_HEAD
+          Measure-Command { wslc build --tag sandux:latest --build-arg "SANDUX_BASE=$env:I" --file Containerfile.claude . | Out-Host } | ForEach-Object TotalSeconds
+          "exit $LASTEXITCODE"; wslc run --rm --entrypoint claude sandux:latest --version; wslc image list --format json
+          exit 0
+      # Does sandux build and pass its unit tests here?
+      - name: sandux itself
+        run: |
+          cd src/cli; cargo --version; rustc -vV | Select-String host
+          cargo test --locked 2>&1 | Select-Object -Last 40
+          cargo build --release --locked 2>&1 | Select-Object -Last 3
+          target\release\sandux.exe version; target\release\sandux.exe help | Select-Object -First 5
+          exit 0
