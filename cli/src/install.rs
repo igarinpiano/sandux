@@ -199,7 +199,8 @@ In one of that kind, run this first: sandux reset {}",
         out!("  records   {} (passwords, {runs} diff(s) received by run)", state.display());
     }
     if is_installed {
-        out!("  sandux    {} and {}", here.app.display(), here.link.display());
+        let entry = if cfg!(windows) { "its place on your PATH".into() } else { here.link.display().to_string() };
+        out!("  sandux    {} and {entry}", here.app.display());
     }
     if dry {
         out!("(--dry-run: nothing was deleted)");
@@ -249,6 +250,10 @@ In one of that kind, run this first: sandux reset {}",
             out!("- Apple container was kept. If you do not need it: /usr/local/bin/uninstall-container.sh -d");
             out!("  (this also deletes every container and image that you made with it elsewhere)");
             out!("- If you are logged in to ghcr.io: container registry logout ghcr.io");
+        }
+        Some(Kind::Wslc) => {
+            out!("- WSL was kept, and so was the disk of its containers (in %LOCALAPPDATA%\\wslc), which you may use elsewhere");
+            out!("- If you are logged in to ghcr.io: wslc logout ghcr.io");
         }
         Some(_) => out!("- If you are logged in to ghcr.io: {} logout ghcr.io", engine.expect("is some").program()),
         None => {}

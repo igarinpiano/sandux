@@ -15,7 +15,9 @@ function Check($what, $ok) { if ($ok) { Write-Host "OK    $what" } else { Write-
 # Runs sandux, keeps what it says in $out, and returns whether it succeeded. (A program that it leaves running in the background
 # must not hold the pipe open, or this would not come back)
 function Run { $script:out = & $S @args 2>&1 | Out-String; $LASTEXITCODE -eq 0 }
-function Ex { wslc exec --user agent $box @args 2>&1 | Out-String }
+# Runs a command in the box like the AI would: under the same restrictions (agent() in cli/src/engine.rs)
+$drop = '/usr/bin/setpriv', '--reuid=agent', '--regid=agent', '--init-groups', '--inh-caps=-all', '--ambient-caps=-all', '--bounding-set=-all', '--no-new-privs', '--seccomp-filter', '/etc/sandux/no-vsock.bpf', '--'
+function Ex { wslc exec --user root $box /usr/bin/env HOME=/home/agent USER=agent LOGNAME=agent @drop @args 2>&1 | Out-String }
 function Reach($site) { (Ex curl -s -o /dev/null --max-time 20 -w '%{http_connect}' "https://$site/").Trim() }
 function Boxes { @(& $S list | ForEach-Object { ($_ -split ' ')[0] } | Sort-Object) -join ' ' }
 
@@ -29,11 +31,11 @@ try {
   Check "its screen answers at $url" ((Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 $url).Content -match 'noVNC')
   $script:out = & $S list | Out-String; Check 'list shows it as running' ($out -match "(?m)^$box .*running")
   Check "the time zone is the one of Windows" ((Ex date +%z).Trim() -eq (Get-Date -Format 'zzz').Replace(':', ''))
-  $script:out = Ex timeout 240 playwright-cli open https://github.com/; Check 'its browser opens a page' ($out -match 'Page Title')
-  $script:out = Ex sh -c 'ps -eo args= | grep -m1 "[/]usr/lib/chromium/chromium "'; Check 'with its own sandbox on' ($out -match 'chromium' -and $out -notmatch '--no-sandbox')
   # Every process but the ones that this test starts: no way back to any rights, and the filter in place (Docker's own is the first)
   $script:out = wslc exec --user root $box sh -c 'self=$$; for p in /proc/[0-9]*; do [ "${p#/proc/}" = $self ] || awk "/^Name/ {n = \$2} /^PPid/ {pp = \$2} /^NoNewPrivs/ {a = \$2} /^CapBnd/ {b = \$2} /^Seccomp_filters/ {c = \$2} END {if (n && pp != $self && !(a == 1 && b == \"0000000000000000\" && c >= 2)) print n, a, b, c}" $p/status 2>/dev/null; done' | Out-String
   Check 'nothing in it has any rights left' (-not $out.Trim())
+  $script:out = Ex timeout 240 playwright-cli open https://github.com/; Check 'its browser opens a page' ($out -match 'Page Title')
+  $script:out = Ex sh -c 'ps -eo args= | grep -m1 "[/]usr/lib/chromium/chromium "'; Check 'with its own sandbox on' ($out -match 'chromium' -and $out -notmatch '--no-sandbox')
   $shell = Start-Process -PassThru -FilePath $S -ArgumentList 'shell', $name
   $n = 0; foreach ($i in 1..15) { Start-Sleep 1; $n = @((Ex tmux list-clients -t main) -split "`n" | Where-Object { $_ -match 'attached' }).Count; if ($n -ge 2) { break } }
   $script:out = Ex tmux list-clients -t main; Check 'shell shows the terminal' ($n -ge 2)
@@ -51,16 +53,22 @@ try {
 
   Write-Host '### The allowlist'
   Check 'a host that is not on the list is refused' ((Reach example.com) -eq '403')
-  Check 'blocked lists it' ((Run blocked $name) -and $out -match '(?m)^  example\.com')
+  Check 'blocked lists it' ((Run blocked $name) -and $out -match '(?m)  example\.com\s*$')
   Check 'allow lets it through' ((Run allow $name example.com) -and (Reach example.com) -eq '200')
 
   Write-Host '### Stop and resume'
   Check 'it stops' (Run stop $name); Check 'and resumes' (Run start --name $name)
   Check 'the files are still there' ((Ex ls /work/in) -match 'b\.txt'); Check 'and the allowlist' ((Reach example.com) -eq '200')
+  # As after a restart of Windows: the virtual machine that wslc runs boxes in is new
+  wslc system session terminate 2>&1 | Out-Null
+  $script:out = & $S list | Out-String; Check 'when the virtual machine of wslc has ended, the box is stopped' ($out -match "(?m)^$box .*stopped")
+  # From a window of its own, which closes when it is done
+  Start-Process -Wait -FilePath $S -ArgumentList 'start', '--name', $name; Start-Sleep 40      # (wslc ends that machine 30 seconds after the last use)
+  $script:out = & $S list | Out-String; Check 'it resumes, and goes on when the window is closed' ($out -match "(?m)^$box .*running" -and (Ex ls /work/in) -match 'b\.txt')
   Check 'reset deletes it' ((Run reset $name) -and (Boxes) -eq $others -and -not (Test-Path "$env:LOCALAPPDATA\sandux\$box"))
 
   Write-Host '### run, diff, apply'
-  git init -q "$t\repo"; Set-Content -NoNewline "$t\repo\a.txt" "old`n"; git -C "$t\repo" add a.txt
+  git init -q "$t\repo"; [IO.File]::WriteAllText("$t\repo\a.txt", "old`n"); git -C "$t\repo" add a.txt
   git -C "$t\repo" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm init
   # What an AI could try with the rights that wslc needs at the start: all of it has to fail
   $try = 'unshare -Urm true && echo namespaces > ~/out/r.txt; unshare -Urm sh -c "mount -t tmpfs x /mnt" 2>> ~/out/r.txt && echo MOUNTED >> ~/out/r.txt; echo new > a.txt; echo x > b.sh'
@@ -70,6 +78,20 @@ try {
   $script:out = 'y' | & $S apply $id 2>&1 | Out-String
   Check 'apply takes the changes in' ((Get-Content "$t\repo\a.txt") -eq 'new' -and (Get-Content "$t\repo\b.sh") -eq 'x')
   Run runs rm $id | Out-Null; Check 'no box is left' ((Boxes) -eq $others)
+  # Ctrl-C, in a window of its own (it reaches everything in the same one)
+  Set-Content "$t\ctrl-c.ps1" @'
+param($S, $t)
+Add-Type -Name Console -Namespace Win -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool GenerateConsoleCtrlEvent(uint e, uint g); [DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(IntPtr h, bool add);'
+$p = Start-Process -NoNewWindow -PassThru -FilePath $S -ArgumentList 'run', '--repo', "`"$t\repo`"", '--timeout', '3', '--command', '"echo half > a.txt; sleep 600"' -RedirectStandardOutput "$t\c-out" -RedirectStandardError "$t\c-err"
+$null = $p.Handle
+foreach ($i in 1..60) { if ((Get-Content -Raw "$t\c-err") -match 'is working in') { break }; Start-Sleep 1 }
+Start-Sleep 5; [Win.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $true); [Win.Console]::GenerateConsoleCtrlEvent(0, 0)
+$ended = $p.WaitForExit(90000); Set-Content "$t\c-code" "$ended $($p.ExitCode)"
+'@
+  Start-Process -Wait -FilePath pwsh -ArgumentList '-NoProfile', '-File', "`"$t\ctrl-c.ps1`"", "`"$S`"", "`"$t`""
+  $script:out = (Get-Content -Raw "$t\c-code", "$t\c-err", "$t\c-out") -join "`n"; $id = if ($out -match '(?m)^run: ([0-9-]+) ') { $Matches[1] }
+  Check 'Ctrl-C stops the work and takes what is there' ($out -match '^True 0' -and $out -match '\(interrupted' -and (Get-Content -Raw "$env:LOCALAPPDATA\sandux\runs\$id\changes.patch") -match '\+half')
+  Run runs rm $id | Out-Null; Check 'and leaves no box' ((Boxes) -eq $others)
 
   if ($Browser) {
     Write-Host '### The browser of Windows'

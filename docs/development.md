@@ -30,22 +30,24 @@ SANDUX_BACKEND=docker tests/clipboard.sh    # 画面のコピーと貼り付け�
 
 `tests/install.sh --uninstall`、`tests/lan.sh`、`tests/mac/run.sh` は、箱やイメージを消したり、ネットワークの設定やクリップボードを書き換えたりします。先頭の説明を読んでから使ってください。
 
-PR を出すと、CI が Docker（x86_64 / arm64）、Podman で同じことを確かめます。`cli/` や `install.sh` を変えたときは、Mac（箱なしの試験と、Intel Mac の Docker）と WSL でも確かめます。
+PR を出すと、CI が Docker（x86_64 / arm64）、Podman で同じことを確かめます。`cli/` や `install.sh` を変えたときは、Windows（`wslc`）、WSL の Ubuntu、Mac（箱なしの試験と、Intel Mac の Docker）でも確かめます。
+
+Windows では、`cli` で `cargo test`（環境変数 `RUST_MIN_STACK=67108864` を付ける）と `cargo build --release` をしてから、PowerShell 7 で `tests\windows.ps1` を動かします。
 
 ## 実行ファイル（`cli/`）
 
 `sandux` 本体です。Rust で書いています。
 
-- `cli/package.sh` で、配る形（`cli/target/package/` の `tar.gz`）になります。Linux 用はどのディストリビューションでも動くように musl で静的に、Mac 用は Apple シリコンと Intel を1つにまとめて作ります。中には、使っている部品のライセンスも入ります
-- 箱の材料（`Containerfile`、`image/`、`seccomp/`）は実行ファイルの中に入れてあり、使うときに `~/.local/state/sandux/files-…/` へ広げます。配るのは実行ファイル1つで済みます
+- `cli/package.sh` で、配る形（`cli/target/package/` の `tar.gz`。Windows では `zip`）になります。Linux 用はどのディストリビューションでも動くように musl で静的に、Mac 用は Apple シリコンと Intel を1つにまとめて作ります。Windows 用は x86_64 だけです（Arm の Windows は、それも動かせます）。中には、使っている部品のライセンスも入ります
+- 箱の材料（`Containerfile`、`image/`、`seccomp/`）は実行ファイルの中に入れてあり、使うときに `~/.local/state/sandux/files-…/`（Windows では `%LOCALAPPDATA%\sandux\files-…\`）へ広げます。配るのは実行ファイル1つで済みます
 - 箱から来るもの（`cp`、差分、ログ）は、AI が好きに書き換えられます。大きさと時間に上限を付け、端末に出す前に `clean` を通し、`tar` は外のコマンドに任せず自分で広げます
-- `curl` や手元の `tar` は使いません（`sandux update` だけは `install.sh` を動かすので `curl` と bash が要ります）。`git` は `run` / `diff` / `apply` で使います
+- `curl` や手元の `tar` は使いません（`sandux update` だけは `install.sh` か `install.ps1` を動かすので、`curl` と、bash か PowerShell が要ります。どれも OS に付いてくるものです）。`git` は `run` / `diff` / `apply` で使います
 
 | ファイル | 中身 |
 | --- | --- |
 | `main.rs` / `usage.txt` | コマンドの振り分け、使い方 |
 | `sys.rs` | 表示、Ctrl-C、ほかのプログラムの実行（時間と量の上限）、`clean` |
-| `engine.rs` | Apple container / Docker / Podman の違い |
+| `engine.rs` | Apple container / Docker / Podman / `wslc` の違い |
 | `boxes.rs` | 箱の起動・再開・停止・削除、イメージ、ネットワークが変わったときの更新 |
 | `net.rs` | 塞ぐアドレス（この機械のもの。WSL では Windows のものも） |
 | `access.rs` | `allow` / `blocked` / `test-net` |
@@ -56,7 +58,7 @@ PR を出すと、CI が Docker（x86_64 / arm64）、Podman で同じことを�
 
 ### 公開（GitHub Releases）
 
-main に入ると、[`release.yml`](../.github/workflows/release.yml) が Linux（x86_64 / arm64）と Mac の実行ファイルを作り、試験に通ってから [Releases](https://github.com/igarinpiano/sandux/releases) に置きます。1つでも落ちると下書きのまま残り、最新版は前のものから変わりません。名前はイメージと同じ `日付-コミット` です。残った下書きは手で消してください。
+main に入ると、[`release.yml`](../.github/workflows/release.yml) が Linux（x86_64 / arm64）、Mac、Windows の実行ファイルを作り、試験に通ってから [Releases](https://github.com/igarinpiano/sandux/releases) に置きます。1つでも落ちると下書きのまま残り、最新版は前のものから変わりません。名前はイメージと同じ `日付-コミット` です。残った下書きは手で消してください。
 
 ## 中身
 
@@ -70,7 +72,7 @@ main に入ると、[`release.yml`](../.github/workflows/release.yml) が Linux�
 | 道具 | bash, git, `gh`（GitHub の配布元から）, curl, ripgrep, jq, tmux, mise（ほかの言語や、別の版の Node.js はプロジェクトごとに mise で） |
 | 権限 | 一般ユーザー `agent`、`sudo` なし |
 
-Docker / Podman では、Chromium のサンドボックス（ユーザー名前空間）が既定の seccomp で止められるため、[`seccomp/chromium.json`](../seccomp/chromium.json) を使います。Docker の既定のプロファイルに、`clone` / `unshare` / `chroot` の許可だけを足したものです。Apple container は箱ごとに軽量な仮想マシンなので使いません。
+Docker / Podman では、Chromium のサンドボックス（ユーザー名前空間）が既定の seccomp で止められるため、[`seccomp/chromium.json`](../seccomp/chromium.json) を使います。Docker の既定のプロファイルに、`clone` / `unshare` / `chroot` の許可だけを足したものです。Apple container は箱ごとに軽量な仮想マシンなので使いません。`wslc` ではプロファイルを選べないので、別の形にしています（[安全のしくみ](security.md#windowswslcでの違い)）。
 
 ## ファイル
 
@@ -79,6 +81,7 @@ Containerfile              イメージ（Claude Code 以外）
 Containerfile.claude       その上に Claude Code を入れて仕上げる（手元だけで使う）
 cli/                       sandux 本体（Rust）
 install.sh                 入れる・新しくする（消すのは sandux uninstall）
+install.ps1                同じことを Windows の PowerShell で
 seccomp/chromium.json      Docker / Podman で使う seccomp プロファイル（Docker の既定を元にしたもの）
 image/sandux/entrypoint    箱の最初のプロセス（ファイアウォール → プロキシ → 権限を捨てる）
 image/sandux/firewall      nftables のルール
@@ -102,6 +105,8 @@ image/etc/                 許可リストと、Chromium・窓の配置（openbo
 tests/smoke.sh             イメージの動作確認（CI）
 tests/desktop.py           画面の操作の確認（smoke.sh から動かす）
 tests/basic.sh             どの環境でも動く、基本の動作確認（新しい環境を手で確かめるときにも）
+tests/windows.ps1          Windows での、基本の動作確認（basic.sh の代わり）
+tests/install.ps1          Windows での、入れる・新しくする・消すの確認（自分の PATH を一時的に書き換えて、戻す）
 tests/wsl.sh               GitHub の Windows 機の WSL で、ほかの試験を動かす
 tests/install.sh           入れる・新しくする・消すの確認（使い捨てのホームで試す）
 tests/diff.sh              diff / apply の確認（箱なしで動く）
@@ -134,5 +139,4 @@ Dependabot は、`FROM` に直に書いた版だけを読みます。`ARG` で�
 
 ## これから
 
-- Windows の PowerShell から使えるようにする（WSL を開かずに。Windows 標準の `wslc` を使う）
 - ディスク・通信量・ログ容量の上限

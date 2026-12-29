@@ -26,7 +26,7 @@ The name is Sandbox + Linux.
 
 | Environment | What you need |
 | --- | --- |
-| Windows | Ubuntu in [WSL 2](https://learn.microsoft.com/windows/wsl/install), with Docker in it |
+| Windows | [WSL](https://learn.microsoft.com/windows/wsl/install) 2.9.3 or later; neither Ubuntu nor Docker is needed |
 | Mac (Apple silicon, macOS 26 or later) | [Apple container](https://github.com/apple/container); Docker works too |
 | Other Macs (Intel, or macOS 15 and earlier) | Docker Desktop, OrbStack or Colima |
 | Linux | x86_64 or arm64, with Docker or Podman (rootless Podman works) |
@@ -37,23 +37,31 @@ The name is Sandbox + Linux.
 
 **1. Install something to run the box.**
 
-- **Windows:** run `wsl --install -d Ubuntu-24.04` in PowerShell, and open Ubuntu. In it, run `sudo apt update && sudo apt install -y docker.io docker-buildx`, then `sudo usermod -aG docker "$USER"`. Then run `wsl --shutdown` in PowerShell and open Ubuntu again. Run all the commands below inside Ubuntu too. The box's screen opens in your Windows browser.
+- **Windows:** run `wsl --update` in PowerShell. If WSL is not installed, run `wsl --install --no-distribution` instead and restart Windows. (If you prefer to work in Ubuntu on WSL, install Docker in it and follow the steps for Linux there.)
 - **Mac (Apple silicon, macOS 26 or later):** download the file ending in `installer-signed.pkg` from the [Apple container releases](https://github.com/apple/container/releases/latest), install it, and run `container system start`. When it asks whether to install the recommended kernel (about 700 MB), press `Enter`; boxes cannot run without it.
 - **Other Macs:** install Docker Desktop, OrbStack or Colima, start it, and give it at least 4 GB of memory.
 - **Linux:** install Docker or Podman. For Docker, [make it work without `sudo`](https://docs.docker.com/engine/install/linux-postinstall/).
 - **GitHub Codespaces:** the default environment already has Docker, so go on to step 2. To open the box's screen, `Ctrl`-click (`Cmd`-click on a Mac) the `screen:` address in the terminal, and keep the forwarded port **Private**.
 
-**2. Install Sandux.** From here on, it is the same everywhere. It needs no admin rights and does not touch your shell settings.
+**2. Install Sandux.** It needs no admin rights.
+
+On a Mac, Linux or Codespaces:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
 ```
 
-To read it before running it, open [`install.sh`](install.sh). It installs a single executable from the [releases](https://github.com/igarinpiano/sandux/releases). To build it yourself, clone the repository and run `./install.sh` (this needs Rust).
+On Windows, in PowerShell (do not run it as administrator):
 
-If `~/.local/bin` is not on your `PATH`, the installer prints a line to run. Run it, then open a new terminal.
+```powershell
+irm https://raw.githubusercontent.com/igarinpiano/sandux/main/install.ps1 | iex
+```
 
-**3. Open a box.**
+To read it before running it, open [`install.sh`](install.sh) or [`install.ps1`](install.ps1). It installs a single executable from the [releases](https://github.com/igarinpiano/sandux/releases). To build it yourself on a Mac or Linux, clone the repository and run `./install.sh` (this needs Rust).
+
+On a Mac or Linux it does not touch your shell settings: if `~/.local/bin` is not on your `PATH`, it prints a line to run. Run that, then open a new terminal. On Windows it adds its folder to your own `PATH`, and uninstalling takes that out again.
+
+**3. Open a box.** From here on, it is the same everywhere.
 
 ```sh
 sandux pull      # fetch the box image (first time only)

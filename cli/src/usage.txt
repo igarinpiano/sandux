@@ -41,7 +41,7 @@ sandux - isolated Linux boxes for AI agents
                                    test for real that traffic is blocked (listens on this machine and tries to reach it)
 
   sandux version                   print the version
-  sandux update                    update sandux and the box image (when installed with install.sh)
+  sandux update                    update sandux and the box image (when installed with install.sh or install.ps1)
   sandux uninstall                 delete all boxes, images, received diffs and sandux itself (lists them and asks first)
       --dry-run                    only list what would be deleted
       --yes                        delete without asking
@@ -49,5 +49,5 @@ sandux - isolated Linux boxes for AI agents
   Without BOX, the running box is used if there is only one.
   If ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN (create one with: claude setup-token) is set,
   only that value is passed to the box (use a dedicated, short-lived one).
-  The backend is chosen automatically (Apple container on macOS, then docker, then podman).
-  Choose one yourself with SANDUX_BACKEND=apple|docker|podman.
+  The backend is chosen automatically (Apple container on macOS or wslc on Windows, then docker, then podman).
+  Choose one yourself by setting SANDUX_BACKEND to apple, wslc, docker or podman.

@@ -25,7 +25,7 @@ sandux list                  # 一覧
 - 上限の既定は CPU 4、メモリ 6G です（`--cpus` / `--memory`）。Docker ではプロセス数も 2048 に制限します
 - 端末は画面の左半分、ブラウザは右半分に開きます。タイトルバーのダブルクリックで、全画面と元の大きさを切り替えられます
 - 最小化した窓は、画面の下のタスクバーから戻せます。ブラウザを閉じたときは、左下の「Browser」で開き直せます（ログインなどの状態は残ります）。端末は、閉じても `exit` しても自動で開き直します。箱を止めるのは `sandux stop` です
-- 画面は `127.0.0.1` だけで開き、起動ごとに作るパスワードが要ります（`~/.local/state/sandux/<箱>/vnc-password`）
+- 画面は `127.0.0.1` だけで開き、起動ごとに作るパスワードが要ります（`~/.local/state/sandux/<箱>/vnc-password`。Windows での場所は[下の表](#何がどこに置かれるか)）
 - AI の作業に割り込むときは、先に箱の端末で `Esc` を押して Claude Code を止めてください
 - 箱の時刻は、手元のパソコンのタイムゾーンに合わせます
 - 箱の中に `sudo` はありません。道具を足したいときは、[`Containerfile`](../Containerfile) に書いて `sandux build` で作り直します
@@ -201,21 +201,35 @@ sandux build --pull     # 土台も道具も、新しく取り直して作る
 | --- | --- |
 | Mac（Apple シリコン、macOS 26 以降） | Apple container。入っていなければ Docker か Podman |
 | そのほかの Mac | Docker（Docker Desktop、OrbStack、Colima）か Podman |
-| Linux、Windows の WSL 2 | Docker か Podman |
+| Windows | WSL に付いてくる `wslc`。入っていなければ Docker か Podman |
+| Linux、WSL の Ubuntu の中 | Docker か Podman |
 
-自動で選びます。決めたいときは `SANDUX_BACKEND=apple`、`docker`、`podman` のどれかを設定してください。
+自動で選びます。決めたいときは、環境変数 `SANDUX_BACKEND` に `apple`、`wslc`、`docker`、`podman` のどれかを設定してください。
 
 Mac の Docker は、専用の仮想マシンの中で動きます。箱が使える CPU とメモリは、その仮想マシンの大きさまでです。Colima の既定（CPU 2、メモリ 2GB）では足りないので、`colima start --cpu 4 --memory 6` のように増やしてください。
 
-## Windows（WSL）で動かす
+## Windows で動かす
 
-PowerShell で Ubuntu を入れ、開きます。
+箱は、WSL に付いてくる `wslc`（WSL 2.9.3 から）で動きます。Ubuntu も Docker も要りません。
 
 ```powershell
-wsl --install -d Ubuntu-24.04
+wsl --update                       # WSL が入っているとき
+wsl --install --no-distribution    # 入っていないとき（このあと Windows を再起動する）
+irm https://raw.githubusercontent.com/igarinpiano/sandux/main/install.ps1 | iex
 ```
 
-あとはすべて Ubuntu の中で行います。Docker を入れて、自分で使えるようにします。
+- **管理者として開いた PowerShell では使わないでください。** `wslc` は、管理者が作ったものを別にしまいます。片方で作った箱は、もう片方からは見えません
+- 箱全体で使えるメモリは、パソコンのメモリの半分までです。変えるには `%LOCALAPPDATA%\wslc\settings.yaml` に書きます（[書き方](https://learn.microsoft.com/windows/wsl/wsl-container-settings)）
+- PowerShell の窓を閉じても、箱は動き続けます。Windows を再起動すると止まりますが、名前付きの箱なら `sandux start --name lab` で続きから使えます
+- `sandux run` には Git が要ります（`winget install Git.Git`）
+- `sandux cp` で箱から取り出すとき、Windows で使えない名前のファイル（`a:b` など）があると、断ります。Windows の設定でシンボリックリンクを作れないときは、リンクだけを取り除いて、知らせます
+- 箱に入れるファイルは、`#!` で始まるものだけが実行できる形になります（Windows には、実行できるかどうかの印がないため）
+- 箱からは、Windows 本体と家庭内 LAN に届きません。`sandux test-net` を動かすと、Windows のファイアウォールの確認が出ることがあります。どちらを選んでも結果は変わりません
+- `SANDUX_BACKEND=docker` にすると Docker Desktop も選べますが、Windows では確かめていません
+
+### WSL の Ubuntu の中で使う
+
+ふだん Ubuntu の中で作業しているなら、その中でも使えます。Docker を入れて、自分で使えるようにします。
 
 ```sh
 sudo apt update && sudo apt install -y docker.io docker-buildx
@@ -227,7 +241,6 @@ curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh 
 - Ubuntu の窓を全部閉じると、WSL がしばらくして止まり、箱も一緒に止まります。長い作業の間は、窓を1つ開いておいてください
 - コードは Ubuntu の中（`~/src` など）に置くほうが、`/mnt/c` より速く、改行の違いにも悩まされません
 - 箱からは、Windows 本体と家庭内 LAN にも届きません
-- PowerShell から直接使う形には、まだ対応していません
 
 ## GitHub Codespaces で動かす
 
@@ -259,12 +272,12 @@ curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh 
 
 ## 何がどこに置かれるか
 
-| 置くもの | 場所 | `sandux uninstall` で |
-| --- | --- | --- |
-| 本体 | `~/.local/share/sandux/` | 消える |
-| 呼び出し口（本体へのリンク） | `~/.local/bin/sandux` | 消える |
-| 箱の記録、パスワード、`run` で受け取った差分 | `~/.local/state/sandux/` | 消える |
-| 箱とイメージ | Apple container / Docker / Podman の中 | Sandux のものだけ消える |
-| 箱を動かすもの（Apple container など） | 自分で入れる | 残る。消し方を表示する |
+| 置くもの | Mac、Linux | Windows | `sandux uninstall` で |
+| --- | --- | --- | --- |
+| 本体 | `~/.local/share/sandux/` | `%LOCALAPPDATA%\Programs\sandux\` | 消える |
+| 呼び出し口 | `~/.local/bin/sandux`（本体へのリンク） | 自分の PATH に、本体の `bin` を足す | 消える |
+| 箱の記録、パスワード、`run` で受け取った差分 | `~/.local/state/sandux/` | `%LOCALAPPDATA%\sandux\` | 消える |
+| 箱とイメージ | Apple container / Docker / Podman の中 | `wslc` の中 | Sandux のものだけ消える |
+| 箱を動かすもの（Apple container、WSL など） | 自分で入れる | 自分で入れる | 残る |
 
 消したあとに残るのは、自分で通した PATH の設定と、イメージを作ったときの一時的な控え（Docker のビルドキャッシュなど。ほかの用途のものと区別できないので触りません）です。

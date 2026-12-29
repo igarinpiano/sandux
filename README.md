@@ -24,7 +24,7 @@
 
 | 環境 | 必要なもの |
 | --- | --- |
-| Windows | [WSL 2](https://learn.microsoft.com/ja-jp/windows/wsl/install) の Ubuntu と、その中の Docker |
+| Windows | [WSL](https://learn.microsoft.com/ja-jp/windows/wsl/install) 2.9.3 以降。Ubuntu や Docker は要りません |
 | Mac（Apple シリコン、macOS 26 以降） | [Apple container](https://github.com/apple/container)。Docker でも動きます |
 | そのほかの Mac（Intel、または macOS 15 以前） | Docker Desktop、OrbStack、Colima のどれか |
 | Linux | x86_64 か arm64、Docker か Podman（Podman は root なしでも動きます） |
@@ -35,23 +35,31 @@
 
 **1. 箱を動かすものを入れます。**
 
-- **Windows**: PowerShell で `wsl --install -d Ubuntu-24.04` を実行し、開いた Ubuntu の中に Docker を入れます（[コマンド](docs/usage.md#windowswsl-で動かす)）。このあとのコマンドも、すべて Ubuntu の中で実行します。箱の画面は Windows のブラウザで開きます
+- **Windows**: PowerShell で `wsl --update` を実行します。WSL が入っていなければ、代わりに `wsl --install --no-distribution` を実行し、Windows を再起動します。Ubuntu の中で使うこともできます（[やり方](docs/usage.md#windows-で動かす)）
 - **Mac（Apple シリコン、macOS 26 以降）**: [Apple container の配布ページ](https://github.com/apple/container/releases/latest)から `installer-signed.pkg` で終わるファイルを入れ、`container system start` を実行します。箱を動かすカーネル（約 700MB）を入れるか `[Y/n]` で聞かれたら、そのまま `Enter` を押してください
 - **そのほかの Mac**: Docker Desktop、OrbStack、Colima のどれかを入れて起動し、メモリを 4GB 以上割り当てます
 - **Linux**: Docker か Podman を入れます。Docker は、[`sudo` なしで使えるように](https://docs.docker.com/engine/install/linux-postinstall/)しておきます
 - **GitHub Codespaces**: 標準の環境には Docker が入っているので、そのまま 2 へ進めます（[画面の開き方と注意点](docs/usage.md#github-codespaces-で動かす)）
 
-**2. Sandux を入れます。** ここからは、どの環境でも同じです。管理者の権限は要りません。シェルの設定も書き換えません。
+**2. Sandux を入れます。** 管理者の権限は要りません。
+
+Mac、Linux、Codespaces では:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
 ```
 
-実行する前に中身を見たいときは、[`install.sh`](install.sh) を開いてください。入るのは [Releases](https://github.com/igarinpiano/sandux/releases) にある実行ファイル1つです。自分でビルドするなら、クローンして `./install.sh` を実行します（Rust が要ります）。
+Windows では、PowerShell で（管理者として開かないでください）:
 
-「is not on your PATH」と出たら、表示された1行を実行して、ターミナルを開き直してください。
+```powershell
+irm https://raw.githubusercontent.com/igarinpiano/sandux/main/install.ps1 | iex
+```
 
-**3. 箱を開きます。**
+実行する前に中身を見たいときは、[`install.sh`](install.sh) か [`install.ps1`](install.ps1) を開いてください。入るのは [Releases](https://github.com/igarinpiano/sandux/releases) にある実行ファイル1つです。Mac と Linux で自分でビルドするなら、クローンして `./install.sh` を実行します（Rust が要ります）。
+
+Mac と Linux では、シェルの設定を書き換えません。「is not on your PATH」と出たら、表示された1行を実行して、ターミナルを開き直してください。Windows では、置いた場所を自分の PATH に足します（アンインストールで元に戻ります）。
+
+**3. 箱を開きます。** ここからは、どの環境でも同じです。
 
 ```sh
 sandux pull      # 箱のイメージを取ってくる（最初の一度だけ）
