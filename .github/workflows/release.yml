@@ -120,3 +120,32 @@ jobs:
           for i in 1 2 3 4 5; do gh release upload "$TAG" ../made/sandux.rb ../made/winget/*.yaml --clobber && break; [ $i -lt 5 ]; sleep $((i * 10)); done
           gh release edit "$TAG" --draft=false --latest
           echo "https://github.com/$GH_REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
+
+  # Has the Homebrew tap take the new version. If this fails, what was published stays as it is
+  homebrew:
+    needs: [draft, publish]
+    if: ${{ github.repository == 'igarinpiano/sandux' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: homebrew
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # May only start and stop workflows, and only in the tap (docs/development.md)
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP: igarinpiano/homebrew-tap
+          TAG: ${{ needs.draft.outputs.tag }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then echo "::warning::there is no secret HOMEBREW_TAP_TOKEN, so start the workflow of $TAP by hand"; exit 0; fi
+          # The tap asks for the latest release, and that can take a moment to change
+          for _ in $(seq 12); do [ "$(gh release view --json tagName --jq .tagName)" = "$TAG" ] && break; sleep 5; done
+          if ! GH_TOKEN="$TAP_TOKEN" gh api -X POST "repos/$TAP/actions/workflows/update.yml/dispatches" -f ref=main; then
+            echo "::error::could not start the workflow of $TAP. Has HOMEBREW_TAP_TOKEN expired?"; exit 1
+          fi
+          for _ in $(seq 24); do
+            sleep 5
+            if gh api "repos/$TAP/contents/Formula/sandux.rb" -H 'Accept: application/vnd.github.raw' | grep -F "/releases/download/$TAG/" > /dev/null; then echo "$TAP has $TAG"; exit 0; fi
+          done
+          echo "::error::$TAP did not take $TAG within two minutes"; exit 1

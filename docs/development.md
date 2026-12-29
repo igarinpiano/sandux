@@ -72,7 +72,7 @@ main に入ると、[`release.yml`](../.github/workflows/release.yml) が Linux�
 
 どちらにも、Releases に置いた実行ファイルをそのまま渡します。[`packaging/make.sh`](../packaging/make.sh) が、ファイルのチェックサムから、Homebrew の formula（`sandux.rb`）と winget のマニフェスト（`Igarin.Sandux*.yaml`）を作ります。`release.yml` は、リリースのたびにそれも一緒に置きます。
 
-- Homebrew の置き場所は [`igarinpiano/homebrew-tap`](https://github.com/igarinpiano/homebrew-tap) です。1時間ごとに最新のリリースの `sandux.rb` を見て、新しければ自分で取り込みます。中身を変えるときは、そちらではなく `packaging/make.sh` を直してください
+- Homebrew の置き場所は [`igarinpiano/homebrew-tap`](https://github.com/igarinpiano/homebrew-tap) です。リリースのあと、`release.yml` が向こうの処理（`update.yml`）を始め、最新の `sandux.rb` が入るまで見届けます。始めるための鍵は、このリポジトリの Secrets の `HOMEBREW_TAP_TOKEN` です（`homebrew-tap` だけを対象に、「Actions」の読み書きだけを許した fine-grained のトークン）。期限が切れると、リリースはそのまま公開され、`homebrew` のジョブが失敗します。新しいトークンに入れ替えて、`homebrew-tap` の Actions の画面から `update` を動かしてください。中身を変えるときは、そちらではなく `packaging/make.sh` を直してください
 - 版の番号は、あとのリリースほど大きくなる必要があるので、リリースした日時（日本時間）にしています（`2026.12.29.1512`）。`sandux version` が出すのは、これまでどおりコミットです
 - `sandux update` は、Homebrew で入れたものなら `brew upgrade` を動かします。winget で入れたものは、動いている間は入れ替えられないので、打つコマンドを出します。`sandux uninstall` は箱とイメージと記録だけを消し、本体の消し方を出します
 - `tests/brew.sh` と `tests/winget.ps1` が、その試験の間だけの置き場所から、本物の Homebrew と winget で入れて、新しくして、消します
