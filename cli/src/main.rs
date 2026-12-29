@@ -8,6 +8,7 @@ mod install;
 mod net;
 mod review;
 mod run;
+mod share;
 mod sys;
 
 use boxes::{Sandux, Start};
@@ -63,7 +64,7 @@ fn command(mut args: Vec<String>) -> Res<()> {
         "update" => return install::update(&args),
         "uninstall" => return install::uninstall(&args),
         "pull" | "build" | "start" | "view" | "shell" | "logs" | "allow" | "blocked" | "cp" | "stop" | "reset" | "list" | "ls"
-        | "test-net" | "run" | "runs" | "diff" | "apply" | "__follow" => {}
+        | "test-net" | "share" | "run" | "runs" | "diff" | "apply" | "__follow" => {}
         _ => {
             let _ = std::io::stderr().write_all(USAGE.as_bytes());
             return Err(Failure::Exit(2));
@@ -83,6 +84,7 @@ fn command(mut args: Vec<String>) -> Res<()> {
         "reset" => sandux.reset(&args),
         "list" | "ls" => sandux.list(),
         "test-net" => sandux.test_net(args),
+        "share" => sandux.share(args),
         "run" => sandux.run(args),
         "runs" => sandux.runs(&args),
         "diff" => sandux.diff(&args),

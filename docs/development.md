@@ -51,6 +51,7 @@ Windows では、`cli` で `cargo test`（環境変数 `RUST_MIN_STACK=67108864`
 | `boxes.rs` | 箱の起動・再開・停止・削除、イメージ、ネットワークが変わったときの更新 |
 | `net.rs` | 塞ぐアドレス（この機械のもの。WSL では Windows のものも） |
 | `access.rs` | `allow` / `blocked` / `test-net` |
+| `share.rs` / `share.html` | `share`（外から画面を見る人のための受付と、中継するもの） |
 | `copy.rs` | `cp`、箱から来た tar を広げる |
 | `run.rs` / `review.rs` | `run` と記録 / `diff` と `apply`、警告 |
 | `install.rs` | `version` / `update` / `uninstall` |
@@ -122,6 +123,8 @@ tests/winget.ps1           winget で入れる・新しくする・消すの確�
 tests/install.sh           入れる・新しくする・消すの確認（使い捨てのホームで試す）
 tests/diff.sh              diff / apply の確認（箱なしで動く）
 tests/page.py              箱なしの試験で、箱の画面のページの代わりをする
+tests/share.py             share の受付の確認（箱も中継も偽物。細工した要求も送る）
+tests/share-browser.sh     本物の箱を、本物のブラウザで share を通して開く
 tests/cp.sh                cp の確認（細工したものを箱が返す場面も。箱なしで動く）
 tests/browser.sh           箱のブラウザで、人がファイルを選ぶ・ダウンロードする（smoke.sh から呼ぶ）
 tests/faults.sh            Docker が一瞬答えない、同じ名前で同時に起動する、などの確認（箱なしで動く）

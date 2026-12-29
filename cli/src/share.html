@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandux</title>
+<style nonce="NONCE">
+  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+  body { min-height: 90vh; margin: 0; display: grid; place-items: center; }
+  form { width: min(22rem, 88vw); display: grid; gap: .8rem; }
+  h1 { margin: 0; font-size: 1.4rem; }
+  p { margin: 0; min-height: 1.5rem; }
+  input, button { font: inherit; padding: .7rem .8rem; border-radius: .5rem; border: 1px solid #8888; }
+  input { font-family: ui-monospace, monospace; }
+  button { border: 0; background: #2458c5; color: #fff; font-weight: 600; cursor: pointer; }
+</style>
+<form>
+  <h1>Sandux</h1>
+  <label for="code">Enter the code that <b>sandux share</b> shows on the computer where the box is.</label>
+  <input id="code" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" autofocus>
+  <button>Open the screen</button>
+  <p role="alert"></p>
+</form>
+<script nonce="NONCE">
+  const form = document.querySelector('form'), code = document.querySelector('input'), note = document.querySelector('p');
+  async function enter(text) {
+    note.textContent = 'One moment...';
+    try {
+      const r = await fetch('sandux/enter', { method: 'POST', body: text });
+      if (r.ok) return location.replace(await r.text());
+      note.textContent = (await r.text()).slice(0, 200) || 'Something went wrong. Try again.';
+    } catch { note.textContent = 'There is no connection. Try again.'; }
+    code.select();
+  }
+  form.addEventListener('submit', (e) => { e.preventDefault(); if (code.value.trim()) enter(code.value); });
+  // From an address with the code in it. (What comes after the # is not sent to anybody. Take it off, so that it is not on the screen)
+  const given = new URLSearchParams(location.hash.slice(1)).get('code');
+  if (given) { history.replaceState(null, '', location.pathname + location.search); enter(given); }
+</script>

@@ -20,6 +20,14 @@ sandux - isolated Linux boxes for AI agents
   sandux stop [BOX]                stop (a disposable box is deleted)
   sandux reset NAME                delete a named box, to start afresh
   sandux list                      list the boxes
+  sandux share [BOX] [options]     open the screen to your phone or another computer, wherever it is. Asks for a long code there.
+                                   Goes on until Ctrl-C
+      --with NAME                  what carries it: tailscale, cloudflare, ngrok, or any command with {port} in it.
+                                   Without this, point your own tunnel or reverse proxy at the port that it shows
+      --mail ADDRESS               with cloudflare: only for whoever gets mail at this address (can be given several times)
+      --port N  --listen ADDRESS   where the tunnel or reverse proxy finds it (default: any free port, on 127.0.0.1)
+      --url URL                    the address that you open, if you use a reverse proxy of your own
+      --hours N                    how long (default: 24). 0 for no limit
   sandux run [options] "TASK"
                                    copy the committed state of your working folder into a new box, let Claude Code
                                    work there, and take back only the diff (the box is deleted at the end)

@@ -93,6 +93,7 @@ sandux apply                                            # 確かめてから取�
 | `sandux start --name lab` | 続きから使える、名前付きの箱を開く |
 | `sandux --mode research` | どのサイトも見られる「調査モード」で開く |
 | `sandux view` ／ `sandux shell` | 画面を開き直す ／ 端末だけで入る |
+| `sandux share --with tailscale` | スマホや別のパソコンから画面を開けるようにする（[Cloudflare なども選べます](docs/usage.md#外から画面を見るsandux-share)） |
 | `sandux stop` ／ `sandux list` | 止める ／ 一覧 |
 | `sandux update` | Sandux と箱のイメージを新しくする |
 | `sandux uninstall --dry-run` | アンインストールで消えるものを見る（何も消さない） |
