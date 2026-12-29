@@ -30,8 +30,12 @@ try {
   $script:out = sandux version 2>&1 | Out-String; Check "it runs by its name ($S)" ($out -match '^sandux [0-9a-f]{7}')
   $script:out = sandux update 2>&1 | Out-String; Check 'sandux update says how' ($LASTEXITCODE -ne 0 -and $out -match 'winget upgrade Igarin\.Sandux')
   Check 'winget updates it' ((Run upgrade --manifest $new --accept-package-agreements --accept-source-agreements) -and (Installed) -match '2026\.1\.2\.1512')
-  $env:LOCALAPPDATA, $real = "$t\data", $env:LOCALAPPDATA
-  $script:out = sandux uninstall --yes 2>&1 | Out-String; $env:LOCALAPPDATA = $real
+  # Without anything that runs boxes in sight, and with records of its own: it must not delete what is really there
+  $keep = @{ LOCALAPPDATA = $env:LOCALAPPDATA; ProgramFiles = $env:ProgramFiles; PATH = $env:PATH }
+  $env:LOCALAPPDATA = "$t\data"; $env:ProgramFiles = $t; $env:PATH = "$env:SystemRoot\System32"; $env:SANDUX_BACKEND = $null
+  $script:out = & $S uninstall --yes 2>&1 | Out-String
+  $keep.GetEnumerator() | ForEach-Object { Set-Item "Env:$($_.Key)" $_.Value }
+  Check 'the test deletes no boxes and images that are there' ($out -match 'nothing to run boxes with was found')
   Check 'sandux uninstall keeps the program, and says how to remove it' ($out -match 'winget uninstall Igarin\.Sandux' -and (sandux version) -match '^sandux ')
   Check 'winget removes it' ((Run uninstall --name Sandux --exact) -and -not (Installed) -and -not (Get-Command sandux -ErrorAction SilentlyContinue))
   $complete = $true
