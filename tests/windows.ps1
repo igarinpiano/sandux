@@ -60,13 +60,14 @@ try {
   Check 'allow lets it through' ((Run allow $name example.com) -and (Reach example.com) -eq '200')
 
   Write-Host '### Stop and resume'
-  Check 'it stops' (Run stop $name); Check 'and resumes' (Run start --name $name)
+  Check 'it stops' (Run stop $name)
+  # With nothing left to run, wslc ends its virtual machine after 30 seconds, as it does when a box is resumed on another day
+  foreach ($i in 1..90) { $on = Get-Process vmmemwslc* -ErrorAction SilentlyContinue; if (-not $on) { break }; Start-Sleep 1 }
+  $script:out = "$on"; Check "the virtual machine of wslc ends ($i s)" (-not $on)
+  # From a window of its own, which closes when it is done. The box has to go on without it
+  $ended = Window $S 'start', '--name', $name; Start-Sleep 45
+  $script:out = & $S list | Out-String; Check 'the box resumes in a new one, and goes on when the window is closed' ($ended -and $out -match "(?m)^$box .*running")
   Check 'the files are still there' ((Ex ls /work/in) -match 'b\.txt'); Check 'and the allowlist' ((Reach example.com) -eq '200')
-  # As after a restart of Windows: the virtual machine that wslc runs boxes in is new
-  wslc system session terminate 2>&1 | Out-Null
-  $script:out = & $S list | Out-String; Check 'when the virtual machine of wslc has ended, the box is stopped' ($out -match "(?m)^$box .*stopped")
-  $ended = Window $S 'start', '--name', $name; Start-Sleep 40      # (wslc ends that machine 30 seconds after the last use)
-  $script:out = & $S list | Out-String; Check 'it resumes, and goes on when the window is closed' ($out -match "(?m)^$box .*running" -and $ended -and (Ex ls /work/in) -match 'b\.txt')
   Check 'reset deletes it' ((Run reset $name) -and (Boxes) -eq $others -and -not (Test-Path "$env:LOCALAPPDATA\sandux\$box"))
 
   Write-Host '### run, diff, apply'

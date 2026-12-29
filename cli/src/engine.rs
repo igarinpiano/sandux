@@ -128,7 +128,9 @@ restart Windows if it says so, then try again:
     }
     /// Tells "there is no box" from "cannot tell, because Docker or the like is not running"
     pub fn is_up(&self) -> Res<bool> {
-        quietly(&mut if self.speaks_docker() { self.command(["ps", "-q"]) } else { self.command(["list", "--quiet"]) }, None)
+        // (wslc has been seen to stop answering for good, while somebody ended its virtual machine by hand)
+        let limit = (self.kind == Kind::Wslc).then_some(secs(120));
+        quietly(&mut if self.speaks_docker() { self.command(["ps", "-q"]) } else { self.command(["list", "--quiet"]) }, limit)
     }
     /// The names of all boxes of sandux, stopped ones too
     pub fn all_boxes(&self) -> Res<Vec<String>> {
@@ -194,9 +196,9 @@ restart Windows if it says so, then try again:
     /// Are Apple container and wslc ready to run boxes? Checked first, so as not to fail after a large download
     pub fn need_ready(&self) -> Res<()> {
         if self.kind == Kind::Wslc && !self.is_up()? {
-            let (_, said) = sys::everything(self.command(["list"]), None)?;
+            let (_, said) = sys::everything(self.command(["list"]), Some(secs(10)))?;
             fail!(
-                "wslc does not work. (Right after WSL was installed, Windows has to be restarted.) It says:\n{}",
+                "wslc does not work. (If WSL was just installed, or if this goes on, restart Windows.) It says:\n{}",
                 sys::clean(said.trim())
             );
         }
