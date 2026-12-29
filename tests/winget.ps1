@@ -32,7 +32,7 @@ try {
   Check 'winget updates it' ((Run upgrade --manifest $new --accept-package-agreements --accept-source-agreements) -and (Installed) -match '2026\.1\.2\.1512')
   # Without anything that runs boxes in sight, and with records of its own: it must not delete what is really there
   $keep = @{ LOCALAPPDATA = $env:LOCALAPPDATA; ProgramFiles = $env:ProgramFiles; PATH = $env:PATH }
-  $env:LOCALAPPDATA = "$t\data"; $env:ProgramFiles = $t; $env:PATH = "$env:SystemRoot\System32"; $env:SANDUX_BACKEND = $null
+  $env:LOCALAPPDATA = "$t\data"; $env:ProgramFiles = $t; $env:PATH = $t; $env:SANDUX_BACKEND = $null
   $script:out = & $S uninstall --yes 2>&1 | Out-String
   $keep.GetEnumerator() | ForEach-Object { Set-Item "Env:$($_.Key)" $_.Value }
   Check 'the test deletes no boxes and images that are there' ($out -match 'nothing to run boxes with was found')
