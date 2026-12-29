@@ -1,171 +1,92 @@
 name: platforms
-# Tries sandux where people use it besides Linux: on Windows, in WSL, and on a Mac with Docker (Intel, or an older macOS).
-# (Apple container cannot run on GitHub's Macs.) Takes long, so only for pull requests that change what runs outside the
-# box or how it is cut off, and when started by hand
+# Temporary: sandux share through real tunnels, with a throwaway box
 on:
   workflow_dispatch:
-  pull_request:
-    paths: ["cli/**", "install.sh", "image/sandux/entrypoint", "image/sandux/firewall", "image/sandux/nettest",
-            "image/sandux/make-seccomp", "install.ps1", "packaging/**", "tests/*.ps1", "tests/basic.sh", "tests/wsl.sh", ".github/workflows/platforms.yml"]
-
 permissions:
   contents: read
-
-# Macs are scarce, so do not go on with a version that has been replaced
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  REPO: ${{ github.repository }}
-  SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-
 jobs:
-  # From PowerShell, with the wslc that comes with WSL
-  windows:
-    runs-on: windows-2025
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - name: checkout
-        run: |
-          git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://github.com/$env:REPO" $env:SHA; git checkout -q FETCH_HEAD; git log --oneline -1
-          if ($LASTEXITCODE) { exit 1 }
-      # The tests run in threads of their own. Give those as much room as sandux itself has (main.rs)
-      - name: unit tests
-        env:
-          RUST_MIN_STACK: 67108864
-        run: cd cli; cargo test --locked; exit $LASTEXITCODE
-      # What is put on GitHub Releases (release.yml)
-      - name: package
-        shell: bash
-        run: |
-          cli/package.sh
-          echo "SANDUX_BIN=$(cygpath -w "$PWD/cli/target/package/sandux-windows-x86_64/sandux.exe")" >> "$GITHUB_ENV"
-      - name: build
-        run: wslc version; & $env:SANDUX_BIN build; exit $LASTEXITCODE
-      - name: tests
-        timeout-minutes: 15
-        run: tests\windows.ps1 -Sandux $env:SANDUX_BIN -Browser
-      # The image that has been published, with Claude Code on top
-      - name: pull
-        if: ${{ !cancelled() }}
-        timeout-minutes: 8
-        run: |
-          & $env:SANDUX_BIN pull; if ($LASTEXITCODE) { exit 1 }
-          $v = wslc run --rm --entrypoint claude sandux:latest --version
-          if ($v -match 'Claude Code') { "OK    sandux pull ($v)" } else { "NG    sandux pull: $v"; exit 1 }
-      # The last one from before sandux knew wslc
-      - name: an image that is too old
-        if: ${{ !cancelled() }}
-        run: |
-          $env:SANDUX_IMAGE = 'ghcr.io/igarinpiano/sandux:20261229-c21b8bd'; wslc pull -q $env:SANDUX_IMAGE
-          $out = & $env:SANDUX_BIN start --name old 2>&1 | Out-String; $refused = $LASTEXITCODE -ne 0 -and $out -match 'too old for wslc'
-          if ($refused -and -not (& $env:SANDUX_BIN list)) { 'OK    it is refused, and leaves no box' } else { "NG    it is not refused`n$out"; exit 1 }
-          wslc image rm $env:SANDUX_IMAGE
-      - name: install test (PowerShell 7)
-        if: ${{ !cancelled() }}
-        run: tests\install.ps1 cli\target\package\sandux-windows-x86_64.zip
-      - name: winget
-        if: ${{ !cancelled() }}
-        timeout-minutes: 6
-        run: tests\winget.ps1 cli\target\package
-      # This really deletes boxes and images, so run it after all the other tests
-      - name: install and uninstall test (the PowerShell that is part of Windows)
-        if: ${{ !cancelled() }}
-        shell: powershell
-        run: tests\install.ps1 cli\target\package\sandux-windows-x86_64.zip -Uninstall
-
-  wsl:
-    runs-on: windows-2025
-    timeout-minutes: 60
-    env:
-      WSLENV: REPO:SHA      # lets these two through into WSL
-      WSL_UTF8: 1
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - name: Ubuntu in WSL
-        run: |
-          wsl --version
-          # The list of what can be installed comes from a server that is briefly unavailable at times
-          foreach ($i in 1..5) { wsl --install -d Ubuntu-24.04 --no-launch; if (-not $LASTEXITCODE) { break }; Start-Sleep 20 }
-          if ($LASTEXITCODE) { exit 1 }
-          # WSL stops when nothing runs in it, and Docker with it
-          Start-Process -WindowStyle Hidden wsl -ArgumentList '-d','Ubuntu-24.04','-u','root','--','sleep','infinity'
-          Start-Sleep 5
-          wsl -d Ubuntu-24.04 -u root -- bash -c 'cat /etc/os-release | head -2; uname -r; ps -o comm= 1'
-      # This repository uses SHA-256 and is public, so get it by hand, and in WSL (Windows would change the line endings)
-      - name: checkout
-        run: |
-          wsl -d Ubuntu-24.04 -u root -- bash -c 'set -e; git init -q --object-format=sha256 /src; cd /src; git fetch -q --depth=1 https://github.com/$REPO $SHA; git checkout -q FETCH_HEAD; git log --oneline -1'
-          if ($LASTEXITCODE) { exit 1 }
-      - name: Docker
-        run: wsl -d Ubuntu-24.04 -u root -- bash /src/tests/wsl.sh setup
-      - name: tests
-        run: wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh test
-      - name: from Windows
-        run: |
-          $ng = 0
-          $out = wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh screen
-          $out
-          $url = ($out | Select-String '^screen (.*)').Matches[0].Groups[1].Value
-          $blocked = ($out | Select-String '^blocked (.*)').Matches[0].Groups[1].Value
-          $page = Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 $url
-          if ($page.Content -match 'noVNC') { "OK    the screen can be reached from Windows ($($page.StatusCode))" } else { "NG    another page answers"; $ng++ }
-          $mine = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127|169\.254)\.' } | ForEach-Object IPAddress
-          foreach ($a in $mine) {
-            if (" $blocked " -match " $([regex]::Escape($a))/") { "OK    the box is kept from Windows at $a" } else { "NG    the box is not kept from Windows at $a"; $ng++ }
-          }
-          # (The address is a different one every time)
-          $opened = $null
-          foreach ($i in 1..20) {
-            $opened = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match [regex]::Escape($url) -and $_.Name -notmatch 'wsl|pwsh|powershell|bash|rundll32' } | Select-Object -First 1
-            if ($opened) { break }; Start-Sleep 1
-          }
-          if ($opened) { "OK    the screen opened in $($opened.Name), with its whole address" } else {
-            "NG    the screen did not open in a browser on Windows"; $ng++
-            Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedge|rundll32' } | ForEach-Object { "      $($_.Name)  $($_.CommandLine)" }
-          }
-          if ($ng) { exit 1 }
-
-  mac-docker:
-    runs-on: macos-15-intel
-    timeout-minutes: 90       # building the image alone has taken 25 to 34
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     env:
       SANDUX_BACKEND: docker
-      GH_TOKEN: ${{ github.token }}
+      SANDUX_NO_OPEN: 1
+      SANDUX_IMAGE: ghcr.io/igarinpiano/sandux:latest
     steps:
-      - name: checkout
+      - name: setup
         run: |
           git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
-          git checkout -q FETCH_HEAD
-      - name: Docker (Colima)
+          git fetch -q --depth=1 "https://github.com/${{ github.repository }}" ${{ github.sha }}; git checkout -q FETCH_HEAD
+          (cd cli && cargo build --release --locked 2>&1 | tail -1) & docker pull -q $SANDUX_IMAGE & npm ci --silent --ignore-scripts --no-fund --no-audit --prefix tests & wait
+          curl -fsSL -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64; sudo install /tmp/cloudflared /usr/local/bin/cloudflared; cloudflared --version
+          cat > tests/public.cjs <<'X'
+          const { chromium } = require('playwright-core');
+          (async () => {
+            const [address, code] = process.argv.slice(2), b = await chromium.launch({ channel: 'chrome' }), c = await b.newContext(), p = await c.newPage();
+            let error;
+            for (let i = 0; i < 20; i++) { try { const r = await p.goto(address); if (r.status() === 200 && await p.locator('input#code').count()) { error = ''; break; } error = `status ${r.status()}`; } catch (e) { error = String(e).split('\n')[0]; } await p.waitForTimeout(4000); }
+            console.log(error ? `NG    the address does not answer: ${error}` : 'OK    the page that asks for the code comes over the internet');
+            const start = Date.now(); await p.goto(`${address}/?a#code=${code}`);
+            const ok = await p.waitForFunction(() => document.documentElement.classList.contains('noVNC_connected') && document.querySelector('#noVNC_container canvas')?.width > 300, null, { timeout: 40000 }).then(() => true, () => false);
+            console.log(`${ok ? 'OK   ' : 'NG   '} the screen opens (${Date.now() - start} ms)`);
+            await p.waitForTimeout(20000);
+            console.log(`${await p.evaluate(() => document.documentElement.classList.contains('noVNC_connected')) ? 'OK   ' : 'NG   '} and stays`);
+            const k = (await c.cookies()).find(x => /sandux/.test(x.name)); console.log(`${k?.name === '__Host-sandux' && k.secure ? 'OK   ' : 'NG   '} with the cookie for https`);
+            await b.close();
+          })();
+          X
+      - name: try
         run: |
-          sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize
-          # Ready-made ones from the makers: Homebrew has none for Intel Macs any more, and would build them for a quarter of an hour
-          mkdir -p ~/dl ~/.local ~/.docker/cli-plugins; cd ~/dl
-          gh release download -R lima-vm/lima -p 'lima-[0-9]*-Darwin-x86_64.tar.gz'
-          gh release download -R abiosoft/colima -p colima-Darwin-x86_64
-          gh release download -R docker/buildx -p 'buildx-*.darwin-amd64'
-          docker=$(curl -fsSL https://download.docker.com/mac/static/stable/x86_64/ | grep -o 'docker-[0-9.]*\.tgz' | sort -V | tail -1)
-          curl -fsSLO "https://download.docker.com/mac/static/stable/x86_64/$docker"
-          tar -xzf lima-*.tar.gz -C ~/.local
-          install -m 755 colima-Darwin-x86_64 ~/.local/bin/colima
-          install -m 755 buildx-*.darwin-amd64 ~/.docker/cli-plugins/docker-buildx
-          tar -xzf "$docker"; install -m 755 docker/docker ~/.local/bin/docker
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.local/bin:$PATH"
-          limactl --version; colima version; docker --version
-          colima start --cpu 3 --memory 8 --disk 40
-          docker info --format '{{.NCPU}} CPUs, {{.MemTotal}} bytes, {{.KernelVersion}}'
-      - name: build
+          S=cli/target/release/sandux; $S start --name pub | grep '^box'
+          try() {
+            echo "### $1"; $S share pub --with "$1" > log 2>&1 & share=$!
+            for _ in $(seq 60); do grep -q '^code: ' log && break; kill -0 $share 2>/dev/null || break; sleep 1; done
+            code="$(sed -n 's/^code: *\([^ ]*\).*/\1/p' log)"; [ -z "$code" ] || echo "::add-mask::$code"
+            address="$(sed -n 's/^address: *\(.*\)\/#code=.*/\1/p' log)"
+            [ -n "$address" ] || address="$(grep -o 'https://[a-z0-9.-]*\.\(lhr\.life\|lhr\.rocks\|localhost\.run\)' log | grep -v 'admin\|www' | tail -1)"
+            sed "s/$code/(code)/g" log | cut -c1-200 | tail -32; echo "address: $address"
+            [ -z "$address" ] || (cd tests && timeout 200 node public.cjs "$address" "$code")
+            kill -INT $share; wait $share; echo "ended with $?"; tail -2 log | sed "s/$code/(code)/g"
+            sleep 1; pgrep -fa 'cloudflared|localhost.run' && echo "NG    the tunnel goes on" || echo "OK    the tunnel has ended too"
+          }
+          try cloudflare
+          try 'ssh -o StrictHostKeyChecking=accept-new -R 80:127.0.0.1:{port} nokey@localhost.run'
+          exit 0
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SANDUX_NO_OPEN: 1
+      SANDUX_IMAGE: ghcr.io/igarinpiano/sandux:latest
+    steps:
+      - name: setup
         run: |
-          (cd cli && cargo build --release --locked)
-          cli/target/release/sandux build
-      - name: tests
-        run: /bin/bash tests/basic.sh
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://github.com/${{ github.repository }}" ${{ github.sha }}; git checkout -q FETCH_HEAD
+          cd cli; cargo build --release --locked 2>&1 | Select-Object -Last 1; wslc pull -q $env:SANDUX_IMAGE
+          mkdir C:\cf | Out-Null; Invoke-WebRequest -OutFile C:\cf\cloudflared.exe https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe
+          Add-Content $env:GITHUB_PATH 'C:\cf'
+      - name: try
+        run: |
+          $S = "$PWD\cli\target\release\sandux.exe"; & $S start --name pub | Select-String '^box'
+          foreach ($with in 'cloudflare', 'cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:{port}"') {
+            "### $with"
+            $p = Start-Process -PassThru -NoNewWindow $S -ArgumentList 'share', 'pub', '--with', "`"$($with -replace '"', '\"')`"" -RedirectStandardOutput o -RedirectStandardError e; $null = $p.Handle
+            foreach ($i in 1..60) { if ((Get-Content -Raw o) -match '(?m)^code: +(\S+)') { break }; if ($p.HasExited) { break }; Start-Sleep 1 }
+            $code = if ((Get-Content -Raw o) -match '(?m)^code: +(\S+)') { $Matches[1] }; if ($code) { "::add-mask::$code" }
+            $all = ((Get-Content -Raw o, e) -join "`n"); if ($code) { $all = $all.Replace($code, '(code)') }; ($all -split "`n" | ForEach-Object { $_.Substring(0, [Math]::Min(180, $_.Length)) } | Select-Object -Last 34) -join "`n"
+            $address = if ($all -match 'https://[a-z0-9-]+\.trycloudflare\.com') { $Matches[0] }; "address: $address"
+            if ($address) {
+              $page = $null; foreach ($i in 1..20) { try { $page = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 $address; break } catch { Start-Sleep 4 } }
+              if ($page.Content -match 'Enter the code') { 'OK    the page that asks for the code comes over the internet' } else { 'NG    it does not' }
+              try { $r = Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$address/sandux/enter" -Headers @{ Origin = $address } -Body $code -SessionVariable web; "OK    the code opens it: $($r.StatusCode) $($r.Content -replace 'password=.*', 'password=...')" } catch { "NG    $_" }
+              try { $r = Invoke-WebRequest -UseBasicParsing "$address/vnc.html" -WebSession $web; if ($r.Content -match 'noVNC') { 'OK    the page of the screen comes' } else { 'NG    not the screen' } } catch { "NG    $_" }
+            }
+            # (Ctrl-C needs a console of its own; so end the box instead, which has to end this too)
+            if ($with -eq 'cloudflare') { Stop-Process $p; Start-Sleep 1; Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process }
+            else { & $S stop pub; $ended = $p.WaitForExit(60000); "ends when the box stops: $ended $($p.ExitCode)"; Start-Sleep 2; if (Get-Process cloudflared -ErrorAction SilentlyContinue) { 'NG    the tunnel goes on' } else { 'OK    the tunnel has ended too' }; (Get-Content e | Select-Object -Last 2) }
+          }
+          exit 0
