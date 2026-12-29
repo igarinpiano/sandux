@@ -11,28 +11,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        net: [nat]
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        net: [both]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
         whole: [false]
         include:
-          - { net: consomme, n: 1, whole: false }
-          - { net: consomme, n: 2, whole: false }
-          - { net: consomme, n: 3, whole: false }
-          - { net: consomme, n: 4, whole: false }
-          - { net: nat, n: 21, whole: true }
-          - { net: nat, n: 22, whole: true }
+          - { net: both, n: 21, whole: true }
+          - { net: both, n: 22, whole: true }
     defaults:
       run:
         shell: pwsh
     steps:
       - name: setup
         run: |
-          mkdir -Force "$env:LOCALAPPDATA\wslc" | Out-Null; "session:`n  networkingMode: ${{ matrix.net }}" | Set-Content "$env:LOCALAPPDATA\wslc\settings.yaml"; Get-Content "$env:LOCALAPPDATA\wslc\settings.yaml"
+          mkdir -Force "$env:LOCALAPPDATA\wslc" | Out-Null; "session:`n  networkingMode: nat`n  hostFileShareMode: plan9" | Set-Content "$env:LOCALAPPDATA\wslc\settings.yaml"; Get-Content "$env:LOCALAPPDATA\wslc\settings.yaml"
           git init -q --object-format=sha256 .
           git fetch -q --depth=12 "https://github.com/${{ github.repository }}" ${{ github.sha }}; git checkout -q FETCH_HEAD
           cd cli; cargo build --release --locked 2>&1 | Select-Object -Last 1
           Copy-Item target\release\sandux.exe C:\sandux.exe; C:\sandux.exe pull 2>&1 | Select-Object -Last 2; wslc version
-          wslc run --rm --entrypoint sh sandux:latest -c 'ip -br address; ip route; cat /etc/resolv.conf; getent hosts host.wslc.internal || echo no such name'
+          wslc run --rm --entrypoint sh sandux:latest -c 'ip -br address; ip route; cat /etc/resolv.conf; getent hosts host.wslc.internal || echo no such name; ls /sys/bus/virtio/devices | wc -l'
+          Get-CimInstance Win32_Process | Where-Object { "$($_.Name) $($_.CommandLine)" -match 'wsl' } | ForEach-Object { "PROC $($_.Name)" }
           exit 0
       - name: try
         timeout-minutes: 14
