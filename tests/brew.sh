@@ -33,7 +33,7 @@ check "sandux update updates it with Homebrew" test "$(brew list --versions sand
 check "then it goes on with the image" says "unknown SANDUX_BACKEND 'none'"
 # (Without a PATH it finds nothing that runs boxes, so there is nothing else to delete)
 env -u SANDUX_BACKEND XDG_STATE_HOME="$t/state" PATH="$t/none" "$S" uninstall --yes > "$t/out" 2>&1
-check "sandux uninstall keeps the program, and says how to remove it" says "brew uninstall sandux"; check "it is still there" test -x "$S"
+check "sandux uninstall says that it keeps the program" says "not sandux itself"; check "and how to remove it" says "brew uninstall sandux"; check "it is still there" test -x "$S"
 brew uninstall $tap/sandux > "$t/out" 2>&1; check "it goes with brew uninstall" test ! -e "$S"
 
 echo "== NG: $fails"

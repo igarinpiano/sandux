@@ -244,6 +244,9 @@ In one of that kind, run this first: sandux reset {}",
         let entry = if cfg!(windows) { "its place on your PATH".into() } else { here.link.display().to_string() };
         out!("  sandux    {} and {entry}", here.app.display());
     }
+    if let Some(keeper) = Keeper::find() {
+        out!("  (not sandux itself. To remove that afterwards: {})", keeper.how_to_remove());
+    }
     if dry {
         out!("(--dry-run: nothing was deleted)");
         return Ok(());
