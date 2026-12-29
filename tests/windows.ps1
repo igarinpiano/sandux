@@ -78,7 +78,8 @@ try {
   Check 'run ends well' (Run run --repo "$t\repo" --timeout 3 --command $try); $id = if ($out -match '(?m)^run: ([0-9-]+) ') { $Matches[1] }
   Check 'it warns about the script' ($out -match 'shell script: b\.sh')
   $script:out = Get-Content -Raw "$env:LOCALAPPDATA\sandux\runs\$id\out\r.txt"; Check 'nothing can be mounted in a box, not even in a user namespace' ($out -match 'namespaces' -and $out -match 'mount' -and $out -notmatch 'MOUNTED')
-  $script:out = 'y' | & $S apply $id 2>&1 | Out-String
+  # From the PowerShell that is part of Windows, in a terminal set to UTF-8: it puts a mark before the y
+  $script:out = powershell -NoProfile -Command "chcp 65001 > `$null; [Console]::InputEncoding = [Text.Encoding]::UTF8; 'y' | & '$S' apply $id" | Out-String
   Check 'apply takes the changes in' ((Get-Content "$t\repo\a.txt") -eq 'new' -and (Get-Content "$t\repo\b.sh") -eq 'x')
   Run runs rm $id | Out-Null; Check 'no box is left' ((Boxes) -eq $others)
   # Ctrl-C, in a window of its own (it reaches everything in the same one)

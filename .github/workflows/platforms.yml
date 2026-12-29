@@ -50,6 +50,14 @@ jobs:
       - name: tests
         timeout-minutes: 15
         run: tests\windows.ps1 -Sandux $env:SANDUX_BIN -Browser
+      # The image that has been published, with Claude Code on top
+      - name: pull
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: |
+          & $env:SANDUX_BIN pull; if ($LASTEXITCODE) { exit 1 }
+          $v = wslc run --rm --entrypoint claude sandux:latest --version
+          if ($v -match 'Claude Code') { "OK    sandux pull ($v)" } else { "NG    sandux pull: $v"; exit 1 }
       # The last one from before sandux knew wslc
       - name: an image that is too old
         if: ${{ !cancelled() }}

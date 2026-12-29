@@ -474,7 +474,11 @@ pub fn confirm(question: &str) -> Res<bool> {
     while !reader.is_finished() {
         sleep(millis(20))?;
     }
-    Ok(matches!(reader.join().expect("no panic").trim(), "y" | "Y" | "yes"))
+    Ok(is_yes(&reader.join().expect("no panic")))
+}
+/// (The PowerShell that is part of Windows can put a mark for UTF-8, which nobody sees, before what it passes on)
+fn is_yes(line: &str) -> bool {
+    matches!(line.trim_start_matches('\u{feff}').trim(), "y" | "Y" | "yes")
 }
 
 // ---------------------------------------------------------------- text from a box
@@ -521,6 +525,16 @@ mod tests {
         // Bytes that are not text (a bare C1 byte, or one hidden inside another) never come out as they were
         assert!(!clean(&String::from_utf8_lossy(b"\xc2\xc2\x9b\x9b1A")).contains('\u{9b}'));
         assert_eq!(clean_name("a\nb"), "a?b");
+    }
+
+    #[test]
+    fn only_a_yes_is_a_yes() {
+        for yes in ["y\n", "Y\r\n", "yes", "\u{feff}y\r\n"] {
+            assert!(is_yes(yes), "{yes:?}");
+        }
+        for no in ["", "\n", "n\n", "yy\n", "\u{feff}\r\n", "y n"] {
+            assert!(!is_yes(no), "{no:?}");
+        }
     }
 
     #[test]
