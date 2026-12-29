@@ -28,6 +28,12 @@ $name = "win$PID"; $box = "sandux-$name"; $others = Boxes
 $t = Join-Path ([IO.Path]::GetTempPath()) "sandux test $PID"; New-Item -ItemType Directory $t | Out-Null
 Write-Host "### $([Environment]::OSVersion.VersionString), $(wslc version), PowerShell $($PSVersionTable.PSVersion)"
 try {
+  # A wslc that never answers: sandux list has to say so, after two minutes. Meanwhile the other tests go on
+  $stuck = New-Item -ItemType Directory "$t\stuck"
+  powershell.exe -NoProfile -Command "Add-Type -TypeDefinition 'class P { static void Main() { System.Threading.Thread.Sleep(900000); } }' -OutputType ConsoleApplication -OutputAssembly '$stuck\wslc.exe'"
+  $path = $env:PATH; $env:PATH = "$stuck;$path"
+  $list = Start-Process -PassThru -WindowStyle Hidden $S 'list' -RedirectStandardError "$stuck\says"; $null = $list.Handle; $env:PATH = $path
+
   Write-Host '### A box'
   Check 'it starts' (Run start --name $name); Show $out
   $url = if ($out -match '(?m)^screen: *([^?\r\n]*)') { $Matches[1] }
@@ -64,6 +70,8 @@ try {
   # With nothing left to run, wslc ends its virtual machine after 30 seconds, as it does when a box is resumed on another day
   foreach ($i in 1..90) { $on = Get-Process vmmemwslc* -ErrorAction SilentlyContinue; if (-not $on) { break }; Start-Sleep 1 }
   $script:out = "$on"; Check "the virtual machine of wslc ends ($i s)" (-not $on)
+  # When it has not, wslc may never answer again (seen once, in wslc 3.0.5), and everything below would wait for it
+  if ($on) { throw 'the tests end here, because wslc is stuck' }
   # From a window of its own, which closes when it is done. The box has to go on without it
   $ended = Window $S 'start', '--name', $name; Start-Sleep 45
   $script:out = & $S list | Out-String; Check 'the box resumes in a new one, and goes on when the window is closed' ($ended -and $out -match "(?m)^$box .*running")
@@ -112,6 +120,8 @@ $ended = $p.WaitForExit(90000); Set-Content "$t\c-code" "$ended $($p.ExitCode)"
   # One watches the network for each box, and looks every 10 seconds whether that is still there
   foreach ($i in 1..30) { $left = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "__follow $box" }); if (-not $left) { break }; Start-Sleep 1 }
   Check 'no program is left in the background' (-not $left)
+  $ended = $list.WaitForExit(130000); $script:out = Get-Content -Raw "$stuck\says"
+  Check 'when wslc does not answer, sandux says so' ($ended -and $list.ExitCode -ne 0 -and $out -match 'wslc does not answer')
   if (-not $NoNet) { & $S test-net; Check 'test-net' ($LASTEXITCODE -eq 0) }
   $complete = $true
 } catch { $script:out = "$_ $($_.ScriptStackTrace)" } finally {

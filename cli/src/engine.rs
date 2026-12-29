@@ -4,6 +4,7 @@ use crate::sys::{self, Failure, Res, answer, quietly, secs, sleep};
 use crate::{fail, net};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -105,22 +106,23 @@ restart Windows if it says so, then try again:
     // ------------------------------------------------------------ boxes
     pub fn exists(&self, name: &str) -> Res<bool> {
         match self.kind {
-            Kind::Apple => Ok(self.names(&["list", "--all", "--quiet"])?.iter().any(|n| n == name)),
+            Kind::Apple | Kind::Wslc => Ok(self.all_boxes()?.iter().any(|n| n == name)),
             _ => quietly(&mut self.command(["container", "inspect", name]), None),
         }
     }
     pub fn is_running(&self, name: &str) -> Res<bool> {
         match self.kind {
-            Kind::Apple => Ok(self.names(&["list", "--quiet"])?.iter().any(|n| n == name)),
-            Kind::Wslc => Ok(self.running_boxes()?.iter().any(|n| n == name)),
+            Kind::Apple | Kind::Wslc => Ok(self.running_boxes()?.iter().any(|n| n == name)),
             _ => Ok(answer(&mut self.command(["inspect", "-f", "{{.State.Running}}", name]), None)?.is_some_and(|a| a.trim() == "true")),
         }
     }
     /// Has the box really stopped? One failed query (while Docker restarts, say) does not count
     pub fn is_gone(&self, name: &str) -> Res<bool> {
         for _ in 0..3 {
-            if self.is_running(name)? {
-                return Ok(false);
+            match self.is_running(name) {
+                Ok(false) => {}
+                Err(Failure::Interrupted) => return Err(Failure::Interrupted),
+                Ok(true) | Err(_) => return Ok(false),
             }
             sleep(secs(1))?;
         }
@@ -128,9 +130,12 @@ restart Windows if it says so, then try again:
     }
     /// Tells "there is no box" from "cannot tell, because Docker or the like is not running"
     pub fn is_up(&self) -> Res<bool> {
-        // (wslc has been seen to stop answering for good, while somebody ended its virtual machine by hand)
-        let limit = (self.kind == Kind::Wslc).then_some(secs(120));
-        quietly(&mut if self.speaks_docker() { self.command(["ps", "-q"]) } else { self.command(["list", "--quiet"]) }, limit)
+        let mut ask = if self.speaks_docker() { self.command(["ps", "-q"]) } else { self.command(["list", "--quiet"]) };
+        quietly(&mut ask, self.patience())
+    }
+    /// How long to wait for an answer. wslc 3.0.5 has been seen to stop answering for good while its virtual machine ended
+    fn patience(&self) -> Option<Duration> {
+        (self.kind == Kind::Wslc).then_some(secs(120))
     }
     /// The names of all boxes of sandux, stopped ones too
     pub fn all_boxes(&self) -> Res<Vec<String>> {
@@ -151,7 +156,12 @@ restart Windows if it says so, then try again:
         let (mut cmd, mut text) = (self.command(args), Vec::new());
         // Docker says why when it cannot answer
         cmd.stdin(Stdio::null()).stderr(if self.speaks_docker() { Stdio::inherit() } else { Stdio::null() });
-        if !sys::collect(&mut cmd, None, u64::MAX, &mut text)? {
+        let start = std::time::Instant::now();
+        if !sys::collect(&mut cmd, self.patience(), u64::MAX, &mut text)? {
+            // (No answer is not the same as no boxes)
+            if self.patience().is_some_and(|limit| start.elapsed() >= limit) {
+                fail!("wslc does not answer. If this goes on, restart Windows");
+            }
             text.clear();
         }
         let text = String::from_utf8_lossy(&text);
@@ -159,14 +169,14 @@ restart Windows if it says so, then try again:
         Ok(text.lines().filter_map(name).filter(|n| n.starts_with(PREFIX)).collect())
     }
     pub fn stop(&self, name: &str) -> Res<bool> {
-        quietly(&mut self.command(["stop", name]), None)
+        quietly(&mut self.command(["stop", name]), self.patience())
     }
     pub fn remove(&self, name: &str) -> Res<()> {
         if self.is_apple() {
             self.stop(name)?;
             quietly(&mut self.command(["delete", name]), None)?;
         } else {
-            quietly(&mut self.command(["rm", "-f", name]), None)?;
+            quietly(&mut self.command(["rm", "-f", name]), self.patience())?;
         }
         Ok(())
     }
