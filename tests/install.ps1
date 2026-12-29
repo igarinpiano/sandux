@@ -5,7 +5,7 @@
 # Prints the results as "OK/NG ..." lines. Exits with 1 if there is any NG
 param([Parameter(Mandatory)][string]$Package, [switch]$Uninstall)
 $ErrorActionPreference = 'Continue'
-$script:fails = 0; $script:out = ''
+$script:fails = 0; $complete = $false; $script:out = ''
 function Check($what, $ok) { if ($ok) { Write-Host "OK    $what" } else { Write-Host "NG    $what"; $script:fails++; Write-Host ($script:out -replace '(?m)^', '      ') } }
 $here = Split-Path $PSScriptRoot; $install = "$here\install.ps1"
 $env:SANDUX_TEST_PACKAGE = (Resolve-Path $Package).Path
@@ -87,10 +87,12 @@ try {
     foreach ($i in 1..20) { $left = @(Get-ChildItem ([IO.Path]::GetTempPath()) -Filter 'sandux-*'); if (-not $left) { break }; Start-Sleep 1 }
     $script:out = $left | Out-String; Check 'and nothing is left in the temporary folder' (-not $left)
   }
-} finally {
+  $complete = $true
+} catch { $script:out = "$_ $($_.ScriptStackTrace)" } finally {
   if ($path) { $key.SetValue('Path', $path, $kind) } else { $key.DeleteValue('Path', $false) }
   $env:LOCALAPPDATA = $real
   Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction SilentlyContinue
 }
+Check 'the test got to its end' $complete
 Write-Host "== NG: $fails"
 exit [int]($fails -gt 0)
