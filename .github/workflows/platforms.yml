@@ -1,167 +1,24 @@
 name: platforms
-# Tries sandux where people use it besides Linux: on Windows, in WSL, and on a Mac with Docker (Intel, or an older macOS).
-# (Apple container cannot run on GitHub's Macs.) Takes long, so only for pull requests that change what runs outside the
-# box or how it is cut off, and when started by hand
+# Temporary: is a yes that comes through a pipe taken? The version from before the fix, and the latest one
 on:
   workflow_dispatch:
-  pull_request:
-    paths: ["cli/**", "install.sh", "image/sandux/entrypoint", "image/sandux/firewall", "image/sandux/nettest",
-            "image/sandux/make-seccomp", "install.ps1", "tests/*.ps1", "tests/basic.sh", "tests/wsl.sh", ".github/workflows/platforms.yml"]
-
 permissions:
   contents: read
-
-# Macs are scarce, so do not go on with a version that has been replaced
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  REPO: ${{ github.repository }}
-  SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-
 jobs:
-  # From PowerShell, with the wslc that comes with WSL
-  windows:
+  yes:
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 10
     defaults:
       run:
-        shell: pwsh
-    steps:
-      - name: checkout
-        run: |
-          git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://github.com/$env:REPO" $env:SHA; git checkout -q FETCH_HEAD; git log --oneline -1
-          if ($LASTEXITCODE) { exit 1 }
-      # The tests run in threads of their own. Give those as much room as sandux itself has (main.rs)
-      - name: unit tests
-        env:
-          RUST_MIN_STACK: 67108864
-        run: cd cli; cargo test --locked; exit $LASTEXITCODE
-      # What is put on GitHub Releases (release.yml)
-      - name: package
-        shell: bash
-        run: |
-          cli/package.sh
-          echo "SANDUX_BIN=$(cygpath -w "$PWD/cli/target/package/sandux-windows-x86_64/sandux.exe")" >> "$GITHUB_ENV"
-      - name: build
-        run: wslc version; & $env:SANDUX_BIN build; exit $LASTEXITCODE
-      - name: tests
-        timeout-minutes: 15
-        run: tests\windows.ps1 -Sandux $env:SANDUX_BIN -Browser
-      # The image that has been published, with Claude Code on top
-      - name: pull
-        if: ${{ !cancelled() }}
-        timeout-minutes: 8
-        run: |
-          & $env:SANDUX_BIN pull; if ($LASTEXITCODE) { exit 1 }
-          $v = wslc run --rm --entrypoint claude sandux:latest --version
-          if ($v -match 'Claude Code') { "OK    sandux pull ($v)" } else { "NG    sandux pull: $v"; exit 1 }
-      # The last one from before sandux knew wslc
-      - name: an image that is too old
-        if: ${{ !cancelled() }}
-        run: |
-          $env:SANDUX_IMAGE = 'ghcr.io/igarinpiano/sandux:20261229-c21b8bd'; wslc pull -q $env:SANDUX_IMAGE
-          $out = & $env:SANDUX_BIN start --name old 2>&1 | Out-String; $refused = $LASTEXITCODE -ne 0 -and $out -match 'too old for wslc'
-          if ($refused -and -not (& $env:SANDUX_BIN list)) { 'OK    it is refused, and leaves no box' } else { "NG    it is not refused`n$out"; exit 1 }
-          wslc image rm $env:SANDUX_IMAGE
-      - name: install test (PowerShell 7)
-        if: ${{ !cancelled() }}
-        run: tests\install.ps1 cli\target\package\sandux-windows-x86_64.zip
-      # This really deletes boxes and images, so run it after all the other tests
-      - name: install and uninstall test (the PowerShell that is part of Windows)
-        if: ${{ !cancelled() }}
         shell: powershell
-        run: tests\install.ps1 cli\target\package\sandux-windows-x86_64.zip -Uninstall
-
-  wsl:
-    runs-on: windows-2025
-    timeout-minutes: 60
-    env:
-      WSLENV: REPO:SHA      # lets these two through into WSL
-      WSL_UTF8: 1
-    defaults:
-      run:
-        shell: pwsh
     steps:
-      - name: Ubuntu in WSL
+      - name: before
+        env:
+          SANDUX_REF: 20261229-4c2d344
         run: |
-          wsl --version
-          # The list of what can be installed comes from a server that is briefly unavailable at times
-          foreach ($i in 1..5) { wsl --install -d Ubuntu-24.04 --no-launch; if (-not $LASTEXITCODE) { break }; Start-Sleep 20 }
-          if ($LASTEXITCODE) { exit 1 }
-          # WSL stops when nothing runs in it, and Docker with it
-          Start-Process -WindowStyle Hidden wsl -ArgumentList '-d','Ubuntu-24.04','-u','root','--','sleep','infinity'
-          Start-Sleep 5
-          wsl -d Ubuntu-24.04 -u root -- bash -c 'cat /etc/os-release | head -2; uname -r; ps -o comm= 1'
-      # This repository uses SHA-256 and is public, so get it by hand, and in WSL (Windows would change the line endings)
-      - name: checkout
+          irm https://raw.githubusercontent.com/igarinpiano/sandux/main/install.ps1 | iex
+          sandux version; 'y' | sandux uninstall; "exit $LASTEXITCODE; still there: $(Test-Path "$env:LOCALAPPDATA\Programs\sandux")"; exit 0
+      - name: after
         run: |
-          wsl -d Ubuntu-24.04 -u root -- bash -c 'set -e; git init -q --object-format=sha256 /src; cd /src; git fetch -q --depth=1 https://github.com/$REPO $SHA; git checkout -q FETCH_HEAD; git log --oneline -1'
-          if ($LASTEXITCODE) { exit 1 }
-      - name: Docker
-        run: wsl -d Ubuntu-24.04 -u root -- bash /src/tests/wsl.sh setup
-      - name: tests
-        run: wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh test
-      - name: from Windows
-        run: |
-          $ng = 0
-          $out = wsl -d Ubuntu-24.04 -u tester -- bash /home/tester/sandux/tests/wsl.sh screen
-          $out
-          $url = ($out | Select-String '^screen (.*)').Matches[0].Groups[1].Value
-          $blocked = ($out | Select-String '^blocked (.*)').Matches[0].Groups[1].Value
-          $page = Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 $url
-          if ($page.Content -match 'noVNC') { "OK    the screen can be reached from Windows ($($page.StatusCode))" } else { "NG    another page answers"; $ng++ }
-          $mine = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127|169\.254)\.' } | ForEach-Object IPAddress
-          foreach ($a in $mine) {
-            if (" $blocked " -match " $([regex]::Escape($a))/") { "OK    the box is kept from Windows at $a" } else { "NG    the box is not kept from Windows at $a"; $ng++ }
-          }
-          # (The address is a different one every time)
-          $opened = $null
-          foreach ($i in 1..20) {
-            $opened = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match [regex]::Escape($url) -and $_.Name -notmatch 'wsl|pwsh|powershell|bash|rundll32' } | Select-Object -First 1
-            if ($opened) { break }; Start-Sleep 1
-          }
-          if ($opened) { "OK    the screen opened in $($opened.Name), with its whole address" } else {
-            "NG    the screen did not open in a browser on Windows"; $ng++
-            Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedge|rundll32' } | ForEach-Object { "      $($_.Name)  $($_.CommandLine)" }
-          }
-          if ($ng) { exit 1 }
-
-  mac-docker:
-    runs-on: macos-15-intel
-    timeout-minutes: 90       # building the image alone has taken 25 to 34
-    env:
-      SANDUX_BACKEND: docker
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: checkout
-        run: |
-          git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
-          git checkout -q FETCH_HEAD
-      - name: Docker (Colima)
-        run: |
-          sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize
-          # Ready-made ones from the makers: Homebrew has none for Intel Macs any more, and would build them for a quarter of an hour
-          mkdir -p ~/dl ~/.local ~/.docker/cli-plugins; cd ~/dl
-          gh release download -R lima-vm/lima -p 'lima-[0-9]*-Darwin-x86_64.tar.gz'
-          gh release download -R abiosoft/colima -p colima-Darwin-x86_64
-          gh release download -R docker/buildx -p 'buildx-*.darwin-amd64'
-          docker=$(curl -fsSL https://download.docker.com/mac/static/stable/x86_64/ | grep -o 'docker-[0-9.]*\.tgz' | sort -V | tail -1)
-          curl -fsSLO "https://download.docker.com/mac/static/stable/x86_64/$docker"
-          tar -xzf lima-*.tar.gz -C ~/.local
-          install -m 755 colima-Darwin-x86_64 ~/.local/bin/colima
-          install -m 755 buildx-*.darwin-amd64 ~/.docker/cli-plugins/docker-buildx
-          tar -xzf "$docker"; install -m 755 docker/docker ~/.local/bin/docker
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.local/bin:$PATH"
-          limactl --version; colima version; docker --version
-          colima start --cpu 3 --memory 8 --disk 40
-          docker info --format '{{.NCPU}} CPUs, {{.MemTotal}} bytes, {{.KernelVersion}}'
-      - name: build
-        run: |
-          (cd cli && cargo build --release --locked)
-          cli/target/release/sandux build
-      - name: tests
-        run: /bin/bash tests/basic.sh
+          irm https://raw.githubusercontent.com/igarinpiano/sandux/main/install.ps1 | iex
+          sandux version; 'y' | sandux uninstall; "exit $LASTEXITCODE; still there: $(Test-Path "$env:LOCALAPPDATA\Programs\sandux")"; exit 0
