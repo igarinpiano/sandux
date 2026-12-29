@@ -339,4 +339,6 @@ Cloudflare に自分のドメインがあるなら、名前付きのトンネル
 | 箱とイメージ | Apple container / Docker / Podman の中 | `wslc` の中 | Sandux のものだけ消える |
 | 箱を動かすもの（Apple container、WSL など） | 自分で入れる | 自分で入れる | 残る |
 
+Homebrew で入れた場合、本体は Homebrew が置いた場所にあります。新しくするのは、ふつうに `sandux update` で構いません（中で `brew upgrade` を動かします）。`sandux uninstall` は箱とイメージと記録だけを消すので、本体はそのあと `brew uninstall sandux` で消してください。
+
 消したあとに残るのは、自分で通した PATH の設定と、イメージを作ったときの一時的な控え（Docker のビルドキャッシュなど。ほかの用途のものと区別できないので触りません）です。

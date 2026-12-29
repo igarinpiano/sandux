@@ -51,6 +51,8 @@ On a Mac, Linux or Codespaces:
 curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
 ```
 
+If you use [Homebrew](https://brew.sh), `brew install igarinpiano/tap/sandux` works too.
+
 On Windows, in PowerShell (do not run it as administrator):
 
 ```powershell

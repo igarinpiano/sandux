@@ -49,6 +49,8 @@ Mac、Linux、Codespaces では:
 curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
 ```
 
+[Homebrew](https://brew.sh/ja/) を使っているなら、代わりに `brew install igarinpiano/tap/sandux` でも入ります。
+
 Windows では、PowerShell で（管理者として開かないでください）:
 
 ```powershell
