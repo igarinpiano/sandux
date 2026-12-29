@@ -6,6 +6,8 @@
 
 Inside the box, Claude Code runs commands and drives a real browser. You open the box's screen in your own browser to watch, stop it, or step in. The box cannot see the files on your computer, and traffic to devices on your home network is blocked.
 
+It runs on **Windows, macOS and Linux**.
+
 ![The box's screen, with a terminal on the left and Chromium on the right](docs/images/screen.png)
 
 > **Good to know first:** the commands speak English, but the detailed docs are in Japanese. This page covers what you need to get started. Issues in English are welcome.
@@ -24,20 +26,24 @@ The name is Sandbox + Linux.
 
 | Environment | What you need |
 | --- | --- |
-| Mac (Apple silicon, macOS 26 or later) | [Apple container](https://github.com/apple/container); Docker works too |
-| Other Macs (Intel, or macOS 15 and earlier) | Docker Desktop, OrbStack or Colima, with at least 4 GB of memory |
 | Windows | Ubuntu in [WSL 2](https://learn.microsoft.com/windows/wsl/install), with Docker in it |
+| Mac (Apple silicon, macOS 26 or later) | [Apple container](https://github.com/apple/container); Docker works too |
+| Other Macs (Intel, or macOS 15 and earlier) | Docker Desktop, OrbStack or Colima |
 | Linux | x86_64 or arm64, with Docker or Podman (rootless Podman works) |
 | Disk space | About 800 MB to download and about 2.7 GB for the image, plus a few GB to work with |
 | To use Claude Code | A Claude account or an Anthropic API key |
 
-On Windows, run all the commands below inside Ubuntu. The screen opens in your Windows browser.
-
 ## Getting started
 
-**1. Install something to run the box.** On a Mac, download the file ending in `installer-signed.pkg` from the [Apple container releases](https://github.com/apple/container/releases/latest), install it, and run `container system start`. When it asks whether to install the recommended kernel (about 700 MB), press `Enter`; boxes cannot run without it. On Linux, install Docker or Podman.
+**1. Install something to run the box.**
 
-**2. Install Sandux.** It needs no admin rights and does not touch your shell settings.
+- **Windows:** run `wsl --install -d Ubuntu-24.04` in PowerShell, and open Ubuntu. In it, run `sudo apt update && sudo apt install -y docker.io docker-buildx`, then `sudo usermod -aG docker "$USER"`. Then run `wsl --shutdown` in PowerShell and open Ubuntu again. Run all the commands below inside Ubuntu too. The box's screen opens in your Windows browser.
+- **Mac (Apple silicon, macOS 26 or later):** download the file ending in `installer-signed.pkg` from the [Apple container releases](https://github.com/apple/container/releases/latest), install it, and run `container system start`. When it asks whether to install the recommended kernel (about 700 MB), press `Enter`; boxes cannot run without it.
+- **Other Macs:** install Docker Desktop, OrbStack or Colima, start it, and give it at least 4 GB of memory.
+- **Linux:** install Docker or Podman. For Docker, [make it work without `sudo`](https://docs.docker.com/engine/install/linux-postinstall/).
+- **GitHub Codespaces:** the default environment already has Docker, so go on to step 2. To open the box's screen, `Ctrl`-click (`Cmd`-click on a Mac) the `screen:` address in the terminal, and keep the forwarded port **Private**. Installing and `sandux pull` are known to work there; the screen has not been tested yet.
+
+**2. Install Sandux.** From here on, it is the same everywhere. It needs no admin rights and does not touch your shell settings.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
@@ -86,7 +92,7 @@ The box only gets **a copy of what you have committed**. Untracked files such as
 | `sandux uninstall --dry-run` | Show what uninstalling would delete, without deleting anything |
 | `sandux uninstall` | Delete all boxes, images, records and Sandux itself |
 
-To copy inside the box's screen, select text and press `Cmd+C`; paste with `Cmd+V` (elsewhere, `Ctrl+Shift+C` / `V`). In the terminal the highlight disappears when you release the mouse, but the text is still selected.
+To copy inside the box's screen, select text and press `Ctrl+Shift+C`; paste with `Ctrl+Shift+V` (on a Mac, `Cmd+C` / `Cmd+V`). In the terminal the highlight disappears when you release the mouse, but the text is still selected.
 
 `sandux help` lists every option, and there is more in the [usage guide](docs/usage.md) (in Japanese).
 

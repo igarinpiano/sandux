@@ -5,7 +5,9 @@
 #
 # The version is the one in the base image's /etc/sandux/claude-code.version (the one that passed the automated tests).
 # Installed as root into /usr/local, so the AI cannot change it
-ARG SANDUX_BASE
+#
+# sandux always passes SANDUX_BASE. The default only keeps Docker from warning that there is none
+ARG SANDUX_BASE=ghcr.io/igarinpiano/sandux:latest
 FROM ${SANDUX_BASE}
 RUN npm install -g --no-fund --no-audit \
       "@anthropic-ai/claude-code@$(cat /etc/sandux/claude-code.version)" \

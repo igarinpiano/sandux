@@ -81,15 +81,22 @@ mise use -g rust go java        # 例。バージョンは go@1.25 のように�
 
 ## コピーと貼り付け
 
-画面の中では、文字をドラッグして選んで `Cmd+C`、貼り付けは `Cmd+V` です（Mac 以外は `Ctrl+Shift+C` / `Ctrl+Shift+V`）。箱の端末でも Chromium でも使えます。端末では、マウスを離すと選んだ色が消えますが、選べています。**選んだだけではコピーされない**ので、続けて `Cmd+C` を押してください。
+画面の中では、文字をドラッグして選び、次のキーを押します。箱の端末でも Chromium でも使えます。
 
-クリップボードの自動の同期はしません。箱に渡るのは `Cmd+V` を押したとき、書き換わるのは `Cmd+C` を押したときだけです。箱からコピーした文字には、AI が仕込んだものが混ざることもあります。手元のターミナルに貼る前に、中身を確かめてください。
+| | コピー | 貼り付け |
+| --- | --- | --- |
+| Windows、Linux | `Ctrl+Shift+C` | `Ctrl+Shift+V` |
+| Mac | `Cmd+C` | `Cmd+V` |
+
+端末では、マウスを離すと選んだ色が消えますが、選べています。**選んだだけではコピーされない**ので、続けてコピーのキーを押してください。
+
+クリップボードの自動の同期はしません。箱に渡るのは貼り付けのキーを押したとき、書き換わるのはコピーのキーを押したときだけです。箱からコピーした文字には、AI が仕込んだものが混ざることもあります。手元のターミナルに貼る前に、中身を確かめてください。
 
 ## Claude Code のログイン
 
 `CLAUDE_CODE_OAUTH_TOKEN`（`claude setup-token` で作る）か `ANTHROPIC_API_KEY` を設定してから箱を起動すると、その値だけを箱に渡し、ログインなしで使えます。箱の中の AI からも読めるので、**専用のものを、短い期限と低い予算で**使い、終わったら取り消してください。イメージには入りません。
 
-渡していないときは、箱の端末に出る URL を `c` → `Cmd+C` でコピーして**手元のブラウザ**で開き、出てきたコードを `Cmd+V` で貼ります。箱のブラウザでログインすると、その状態を箱の中の AI も使えてしまうので、箱の中では開かないようにしています。
+渡していないときは、箱の端末に URL が出たら、`c` を押してから[コピーのキー](#コピーと貼り付け)を押し、**手元のブラウザ**で開きます。出てきたコードは、箱の端末に貼り付けます。箱のブラウザでログインすると、その状態を箱の中の AI も使えてしまうので、箱の中では開かないようにしています。
 
 ## GitHub を使う（`gh`）
 
@@ -98,7 +105,7 @@ GitHub の公式コマンド `gh` が入っています。ログインはして�
 **箱の中の AI も、同じ権限で GitHub を操作できるようになります。** 全リポジトリに届くログインではなく、[対象のリポジトリと権限を絞ったトークン](https://github.com/settings/personal-access-tokens/new)を短い期限で作り、箱の端末で次のように渡して、終わったら取り消してください。
 
 ```sh
-gh auth login --with-token      # トークンを Cmd+V で貼り、Enter、Ctrl+D
+gh auth login --with-token      # トークンを貼り付けて、Enter、Ctrl+D
 gh auth setup-git               # git push などでも、同じトークンを使う
 ```
 
@@ -209,11 +216,22 @@ sudo usermod -aG docker "$USER"      # このあと、PowerShell で wsl --shutd
 curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
 ```
 
-- 画面は Windows のブラウザで開きます。コピーと貼り付けは `Ctrl+Shift+C` / `Ctrl+Shift+V` です
+- 画面は Windows のブラウザで開きます
 - Ubuntu の窓を全部閉じると、WSL がしばらくして止まり、箱も一緒に止まります。長い作業の間は、窓を1つ開いておいてください
 - コードは Ubuntu の中（`~/src` など）に置くほうが、`/mnt/c` より速く、改行の違いにも悩まされません
 - 箱からは、Windows 本体と家庭内 LAN にも届きません
 - PowerShell から直接使う形には、まだ対応していません
+
+## GitHub Codespaces で動かす
+
+ブラウザだけで試せます。標準の環境には Docker が入っているので、そのまま `install.sh` を実行してください（リポジトリに独自の `devcontainer.json` があるときは、Docker を使えるようにしておきます）。
+
+- 画面は、端末に出る `screen:` のアドレスを、`Ctrl`（Mac では `Cmd`）を押しながらクリックして開きます。`127.0.0.1` のアドレスですが、Codespaces が自分専用のアドレス（`https://…-6080.app.github.dev/…`）に転送します
+- 転送したポートは **「Private」のまま**使ってください。「Public」にすると、アドレスを知っている人は誰でも、箱のパスワード画面まで来られます
+- 箱からは、codespace の中のファイルも `GITHUB_TOKEN` も見えません
+- 既定では、30分操作がないと codespace ごと止まり、箱も止まります。長く使うなら `sandux start --name lab` のように名前を付け、[設定](https://github.com/settings/codespaces)で時間を延ばしてください（最長4時間）
+
+**確かめたのは、入れるところと `sandux pull` までです。** 画面が開くことと通信の遮断は、まだ Codespaces では確かめていません。`sandux test-net` で確かめられます。
 
 ## サーバー（VPS）で動かす
 
@@ -224,8 +242,9 @@ curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh 
   ```sh
   ssh user@vps 'SANDUX_NO_OPEN=1 .local/bin/sandux start'   # 画面のポート（例 6080）とパスワードが出る
   ssh -N -L 6080:127.0.0.1:6080 user@vps                         # 開いたままにする
-  open 'http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale'
   ```
+
+  そのまま、手元のブラウザで `http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale` を開きます。
 
 - 端末だけでよければ `ssh -t user@vps '.local/bin/sandux shell'` で tmux に入れます。SSH を切っても作業は続きます。
 - VPS 自身のアドレス（公開 IP を含む）は起動時に集めて、箱から届かないようにします。クラウドのメタデータ（169.254.169.254 や Azure の 168.63.129.16）も塞ぎます。

@@ -6,6 +6,8 @@
 
 箱の中で Claude Code がコマンドを実行し、ブラウザを操作します。あなたは画面を開いて、見守り、止め、割り込めます。手元のパソコンのファイルは箱から見えず、家のネットワークの機器への通信も塞いでいます。
 
+**Windows、Mac、Linux** で動きます。
+
 ![左に端末、右に Chromium が開いた、箱の画面](docs/images/screen.png)
 
 ## できること
@@ -22,20 +24,24 @@
 
 | 環境 | 必要なもの |
 | --- | --- |
-| Mac（Apple シリコン、macOS 26 以降） | [Apple container](https://github.com/apple/container)。Docker でも動きます |
-| そのほかの Mac（Intel、または macOS 15 以前） | Docker Desktop、OrbStack、Colima のどれか。メモリを 4GB 以上割り当ててください |
 | Windows | [WSL 2](https://learn.microsoft.com/ja-jp/windows/wsl/install) の Ubuntu と、その中の Docker |
+| Mac（Apple シリコン、macOS 26 以降） | [Apple container](https://github.com/apple/container)。Docker でも動きます |
+| そのほかの Mac（Intel、または macOS 15 以前） | Docker Desktop、OrbStack、Colima のどれか |
 | Linux | x86_64 か arm64、Docker か Podman（Podman は root なしでも動きます） |
 | 空き容量 | ダウンロードは約 800MB、イメージは約 2.7GB。作業用に、さらに数 GB の余裕を見てください |
 | Claude Code を使うとき | Claude のアカウントか、Anthropic の API キー |
 
-Windows では、以下のコマンドをすべて Ubuntu の中で実行します。画面は Windows のブラウザで開きます。くわしくは[使い方](docs/usage.md#windowswsl-で動かす)へ。
-
 ## はじめる
 
-**1. 箱を動かすものを入れます。** Mac では、[Apple container の配布ページ](https://github.com/apple/container/releases/latest)から`installer-signed.pkg` で終わるファイルを入れ、`container system start` を実行します。箱を動かすカーネル（約 700MB）を入れるか `[Y/n]` で聞かれたら、そのまま `Enter` を押してください。そのほかの環境では、上の表の Docker か Podman を入れて、起動しておきます。
+**1. 箱を動かすものを入れます。**
 
-**2. Sandux を入れます。** 管理者の権限は要りません。シェルの設定も書き換えません。
+- **Windows**: PowerShell で `wsl --install -d Ubuntu-24.04` を実行し、開いた Ubuntu の中に Docker を入れます（[コマンド](docs/usage.md#windowswsl-で動かす)）。このあとのコマンドも、すべて Ubuntu の中で実行します。箱の画面は Windows のブラウザで開きます
+- **Mac（Apple シリコン、macOS 26 以降）**: [Apple container の配布ページ](https://github.com/apple/container/releases/latest)から `installer-signed.pkg` で終わるファイルを入れ、`container system start` を実行します。箱を動かすカーネル（約 700MB）を入れるか `[Y/n]` で聞かれたら、そのまま `Enter` を押してください
+- **そのほかの Mac**: Docker Desktop、OrbStack、Colima のどれかを入れて起動し、メモリを 4GB 以上割り当てます
+- **Linux**: Docker か Podman を入れます。Docker は、[`sudo` なしで使えるように](https://docs.docker.com/engine/install/linux-postinstall/)しておきます
+- **GitHub Codespaces**: 標準の環境には Docker が入っているので、そのまま 2 へ進めます（[注意点と、確かめた範囲](docs/usage.md#github-codespaces-で動かす)）
+
+**2. Sandux を入れます。** ここからは、どの環境でも同じです。管理者の権限は要りません。シェルの設定も書き換えません。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
@@ -84,7 +90,7 @@ sandux apply                                            # 確かめてから取�
 | `sandux uninstall --dry-run` | アンインストールで消えるものを見る（何も消さない） |
 | `sandux uninstall` | 箱、イメージ、記録、Sandux 自身を全部消す |
 
-画面の中でのコピーは、文字を選んで `Cmd+C`、貼り付けは `Cmd+V` です（Mac 以外は `Ctrl+Shift+C` / `V`）。くわしくは [使い方](docs/usage.md) か `sandux help` を見てください。
+画面の中でのコピーは、文字を選んで `Ctrl+Shift+C`、貼り付けは `Ctrl+Shift+V` です（Mac では `Cmd+C` / `Cmd+V`）。くわしくは [使い方](docs/usage.md) か `sandux help` を見てください。
 
 ## 守れるもの、守れないもの
 
