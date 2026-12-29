@@ -1,5 +1,5 @@
 name: platforms
-# Temporary: does another network setting of wslc avoid the fault of Hyper-V (microsoft/WSL#42254), and does sandux work the same
+# Temporary: which use of a box is followed by a virtual machine that does not end (a fault of Windows), over and over on each machine
 on:
   workflow_dispatch:
 permissions:
@@ -7,35 +7,45 @@ permissions:
 jobs:
   try:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 22
     strategy:
       fail-fast: false
       matrix:
-        net: [both]
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
-        whole: [false]
-        include:
-          - { net: both, n: 21, whole: true }
-          - { net: both, n: 22, whole: true }
+        what: [small, base, screen, browser, shell, keep]
+        n: [1, 2, 3]
     defaults:
       run:
         shell: pwsh
+    env:
+      SANDUX_NO_OPEN: 1
     steps:
       - name: setup
         run: |
-          mkdir -Force "$env:LOCALAPPDATA\wslc" | Out-Null; "session:`n  networkingMode: nat`n  hostFileShareMode: plan9" | Set-Content "$env:LOCALAPPDATA\wslc\settings.yaml"; Get-Content "$env:LOCALAPPDATA\wslc\settings.yaml"
-          git init -q --object-format=sha256 .
-          git fetch -q --depth=12 "https://github.com/${{ github.repository }}" ${{ github.sha }}; git checkout -q FETCH_HEAD
-          cd cli; cargo build --release --locked 2>&1 | Select-Object -Last 1
-          Copy-Item target\release\sandux.exe C:\sandux.exe; C:\sandux.exe pull 2>&1 | Select-Object -Last 2; wslc version
-          wslc run --rm --entrypoint sh sandux:latest -c 'ip -br address; ip route; cat /etc/resolv.conf; getent hosts host.wslc.internal || echo no such name; ls /sys/bus/virtio/devices | wc -l'
-          Get-CimInstance Win32_Process | Where-Object { "$($_.Name) $($_.CommandLine)" -match 'wsl' } | ForEach-Object { "PROC $($_.Name)" }
-          exit 0
+          if ('${{ matrix.what }}' -eq 'keep') { mkdir -Force "$env:LOCALAPPDATA\wslc" | Out-Null; "session:`n  idleTimeout: 2000000" | Set-Content "$env:LOCALAPPDATA\wslc\settings.yaml" }
+          Invoke-WebRequest -OutFile s.zip https://github.com/igarinpiano/sandux/releases/latest/download/sandux-windows-x86_64.zip; Expand-Archive s.zip C:\s
+          Copy-Item (Get-ChildItem -Recurse C:\s sandux.exe).FullName C:\sandux.exe; C:\sandux.exe pull 2>&1 | Select-Object -Last 1; C:\sandux.exe version; exit 0
       - name: try
-        timeout-minutes: 14
+        timeout-minutes: 17
         run: |
-          if ('${{ matrix.whole }}' -eq 'true') { tests\windows.ps1 -Sandux C:\sandux.exe -Browser; Write-Host "RESULT net=${{ matrix.net }} whole exit=$LASTEXITCODE"; exit 0 }
-          $text = Get-Content -Raw tests\windows.ps1; $line = ($text -split "`n" | Where-Object { $_ -match 'virtual machine of wslc ends' }).TrimEnd()
-          $text.Replace($line, "$line`n  Write-Host `"RESULT net=${{ matrix.net }} seconds=`$i stuck=`$([bool]`$on)`"; [Environment]::Exit(0)") | Set-Content tests\short.ps1
-          tests\short.ps1 -Sandux C:\sandux.exe -Browser
-          exit 0
+          $S = 'C:\sandux.exe'; $what = '${{ matrix.what }}'; $box = 'sandux-a'; $end = (Get-Date).AddMinutes(13)
+          $drop = '/usr/bin/setpriv', '--reuid=agent', '--regid=agent', '--init-groups', '--inh-caps=-all', '--ambient-caps=-all', '--bounding-set=-all', '--no-new-privs', '--seccomp-filter', '/etc/sandux/no-vsock.bpf', '--'
+          function Ex { wslc exec --user root $box /usr/bin/env HOME=/home/agent USER=agent LOGNAME=agent @drop @args 2>&1 | Out-String }
+          for ($n = 1; (Get-Date) -lt $end; $n++) {
+            $did = 'nothing'
+            if ($what -eq 'small') { wslc run -d --rm --name a --entrypoint sleep sandux:latest infinity | Out-Null; $did = "running=$(@(wslc list -q).Count)"; Start-Sleep 5; wslc stop -t 1 a | Out-Null }
+            else {
+              $out = & $S start --name a 2>&1 | Out-String; $up = (& $S list | Out-String) -match 'sandux-a .*running'; $did = "running=$up"
+              $url = if ($out -match '(?m)^screen: *([^?\r\n]*)') { $Matches[1] }
+              if ($what -in 'screen', 'keep') { $k = 0; foreach ($i in 1..40) { try { $k += (Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 $url).RawContentLength } catch {} }; $did += " bytes=$k" }
+              if ($what -in 'browser', 'keep') { $did += " page=$((Ex timeout 240 playwright-cli open https://github.com/) -match 'Page Title')" }
+              if ($what -in 'shell', 'keep') { $p = Start-Process -PassThru -FilePath $S -ArgumentList 'shell', 'a'; Start-Sleep 4; Ex tmux detach-client -s main | Out-Null; $did += " shell=$($p.WaitForExit(15000))" }
+              if ($what -eq 'base') { Start-Sleep 5 }
+              & $S stop a 2>&1 | Out-Null
+            }
+            $wait = if ($what -eq 'keep') { 100 } else { 100 }
+            foreach ($i in 1..$wait) { $on = Get-Process vmmemwslc* -ErrorAction SilentlyContinue; if (-not $on) { break }; Start-Sleep 1 }
+            $q = Start-Process -PassThru -WindowStyle Hidden wslc 'list'; $answers = $q.WaitForExit(20000)
+            Write-Host "ROUND $what $n $did seconds=$i on=$([bool]$on) answers=$answers"
+            if (-not $answers) { Write-Host "STUCK $what after $n rounds"; exit 0 }
+          }
+          Write-Host "FINE $what, $($n - 1) rounds"; exit 0
