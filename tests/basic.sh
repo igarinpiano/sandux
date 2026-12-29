@@ -7,7 +7,7 @@
 # Prints the results as "OK/NG ..." lines. Exits with 1 if there is any NG
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-S="${SANDUX_BIN:-$here/bin/sandux}"   # SANDUX_BIN: to try the Rust version (its full path)
+S="${SANDUX_BIN:-$here/cli/target/release/sandux}"; [ -x "$S" ] || { echo "there is no $S (see docs/development.md)"; exit 2; }
 export SANDUX_NO_OPEN=1
 name="basic$$"; box="sandux-$name"
 t="$(cd "$(mktemp -d)" && pwd -P)"

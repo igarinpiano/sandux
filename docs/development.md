@@ -30,11 +30,11 @@ SANDUX_BACKEND=docker tests/clipboard.sh    # 画面のコピーと貼り付け�
 
 `tests/install.sh --uninstall`、`tests/lan.sh`、`tests/mac/run.sh` は、箱やイメージを消したり、ネットワークの設定やクリップボードを書き換えたりします。先頭の説明を読んでから使ってください。
 
-PR を出すと、CI が Docker（x86_64 / arm64）、Podman、Mac で同じことを確かめます。
+PR を出すと、CI が Docker（x86_64 / arm64）、Podman で同じことを確かめます。`cli/` や `install.sh` を変えたときは、Mac（箱なしの試験と、Intel Mac の Docker）と WSL でも確かめます。
 
 ## 実行ファイル（`cli/`）
 
-`sandux` 本体です。前は bash で書いていて、`bin/sandux` はそのころのものです。同じ箱を扱えますが、もう入れません。しばらく様子を見てから消します。
+`sandux` 本体です。Rust で書いています。
 
 - `cli/package.sh` で、配る形（`cli/target/package/` の `tar.gz`）になります。Linux 用はどのディストリビューションでも動くように musl で静的に、Mac 用は Apple シリコンと Intel を1つにまとめて作ります。中には、使っている部品のライセンスも入ります
 - 箱の材料（`Containerfile`、`image/`、`seccomp/`）は実行ファイルの中に入れてあり、使うときに `~/.local/state/sandux/files-…/` へ広げます。配るのは実行ファイル1つで済みます
@@ -78,7 +78,6 @@ Docker / Podman では、Chromium のサンドボックス（ユーザー名前�
 Containerfile              イメージ（Claude Code 以外）
 Containerfile.claude       その上に Claude Code を入れて仕上げる（手元だけで使う）
 cli/                       sandux 本体（Rust）
-bin/sandux                 前の bash 版（そのうち消す）
 install.sh                 入れる・新しくする（消すのは sandux uninstall）
 seccomp/chromium.json      Docker / Podman で使う seccomp プロファイル（Docker の既定を元にしたもの）
 image/sandux/entrypoint    箱の最初のプロセス（ファイアウォール → プロキシ → 権限を捨てる）
@@ -135,6 +134,5 @@ Dependabot は、`FROM` に直に書いた版だけを読みます。`ARG` で�
 
 ## これから
 
-- 前の bash 版（`bin/sandux`）を消し、CI をまとめる
 - Windows の PowerShell から使えるようにする（WSL を開かずに。Windows 標準の `wslc` を使う）
 - ディスク・通信量・ログ容量の上限

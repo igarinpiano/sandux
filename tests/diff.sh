@@ -4,7 +4,7 @@
 # Prints the results as "OK/NG ..." lines. Exits with 1 if there is any NG
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-S="${SANDUX_BIN:-$here/bin/sandux}"   # SANDUX_BIN: to try the Rust version (its full path)
+S="${SANDUX_BIN:-$here/cli/target/release/sandux}"; [ -x "$S" ] || { echo "there is no $S (see docs/development.md)"; exit 2; }
 export SANDUX_BACKEND="${SANDUX_BACKEND:-docker}"   # never called, but set so that this runs on a machine without any
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 # (pwd -P: git goes by the real folder, and on macOS the usual temporary one is reached through a link)

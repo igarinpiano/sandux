@@ -11,7 +11,7 @@ run=/etc/sandux/run
 log=/var/log/sandux/proxy.log
 
 # One host per line, in the form that the proxy takes. Only example.com, .example.com and *.example.com are accepted
-# (bin/sandux refuses anything else before it gets this far)
+# (sandux refuses anything else before it gets this far)
 hosts() {
   tr ', ' '\n\n' | tr -d '\r\t' | tr '[:upper:]' '[:lower:]' | while read -r host; do
     [ -n "$host" ] || continue

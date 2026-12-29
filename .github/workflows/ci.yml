@@ -22,26 +22,22 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
-      - run: shellcheck -S warning -s bash install.sh bin/sandux cli/package.sh image/sandux/{agent-run,allowlist,desktop-control,entrypoint,export,firewall,nettest,open-browser,open-url,prepare,proxy-errors,session} tests/*.sh
+      - run: shellcheck -S warning -s bash install.sh cli/package.sh image/sandux/{agent-run,allowlist,desktop-control,entrypoint,export,firewall,nettest,open-browser,open-url,prepare,proxy-errors,session} tests/*.sh
       # Right after a variable, macOS's bash takes non-ASCII characters for part of its name (write "${x}" rather than "$x" there)
       - name: variables next to non-ASCII text
         run: |
           # shellcheck disable=SC2016
-          if LC_ALL=C grep -nP '\$[A-Za-z_][A-Za-z0-9_]*[\x80-\xff]' install.sh bin/sandux image/sandux/* tests/*.sh tests/mac/*.sh; then
+          if LC_ALL=C grep -nP '\$[A-Za-z_][A-Za-z0-9_]*[\x80-\xff]' install.sh cli/package.sh image/sandux/* tests/*.sh tests/mac/*.sh; then
             echo '::error::the lines above fail in the bash of macOS. Write ${name} instead'; exit 1
           fi
-      - name: diff / apply test
-        run: tests/diff.sh
       - name: proxy and system call filter test
         run: tests/proxy.py && tests/seccomp.py
-      - name: test of what happens when something goes wrong
-        run: tests/faults.sh
-      - name: test of copying files
-        run: tests/cp.sh
 
   image:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      SANDUX_BACKEND: docker
     steps:
       # This repository uses SHA-256, so actions/checkout does not work. Check it out by hand
       - name: checkout
@@ -55,9 +51,10 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
       - name: build
-        run: bin/sandux build
-        env:
-          SANDUX_BACKEND: docker
+        run: |
+          cli/package.sh
+          sandux="$(echo "$PWD"/cli/target/package/sandux-*/sandux)"; echo "SANDUX_BIN=$sandux" >> "$GITHUB_ENV"
+          "$sandux" build
       - name: smoke test
         run: |
           set -o pipefail
@@ -66,12 +63,11 @@ jobs:
         if: always()
         run: |
           set -o pipefail
-          SANDUX_NO_OPEN=1 SANDUX_BACKEND=docker bin/sandux test-net 2>&1 | tee nettest.log
+          SANDUX_NO_OPEN=1 "$SANDUX_BIN" test-net 2>&1 | tee nettest.log
       # Try copy and paste on the screen with the Chrome on the runner (there is no Chrome on arm64)
       - name: clipboard test
         if: always()
         env:
-          SANDUX_BACKEND: docker
           PW_CHANNEL: chrome
         run: |
           set -o pipefail
@@ -86,7 +82,13 @@ jobs:
             jq '. + {"ipv6": true, "fixed-cidr-v6": "fd00:17::/64"}' > daemon.json
           sudo install -m 0644 daemon.json /etc/docker/daemon.json
           sudo systemctl restart docker
-          sudo tests/lan.sh 2>&1 | tee lan.log
+          sudo SANDUX_BIN="$SANDUX_BIN" tests/lan.sh 2>&1 | tee lan.log
+      # This really deletes boxes and images, so run it after all the other tests
+      - name: install and uninstall test
+        if: always()
+        run: |
+          set -o pipefail
+          tests/install.sh --uninstall 2>&1 | tee install.log
       - name: summary
         if: always()
         run: |
@@ -127,7 +129,11 @@ jobs:
       - name: name lookups
         run: tests/runner-dns.sh
       - name: build
-        run: podman --version && bin/sandux build
+        run: |
+          podman --version
+          cli/package.sh
+          sandux="$(echo "$PWD"/cli/target/package/sandux-*/sandux)"; echo "SANDUX_BIN=$sandux" >> "$GITHUB_ENV"
+          "$sandux" build
       - name: smoke test
         run: |
           set -o pipefail
@@ -136,7 +142,13 @@ jobs:
         if: always()
         run: |
           set -o pipefail
-          SANDUX_NO_OPEN=1 bin/sandux test-net 2>&1 | tee podman-nettest.log
+          SANDUX_NO_OPEN=1 "$SANDUX_BIN" test-net 2>&1 | tee podman-nettest.log
+      # This really deletes boxes and images, so run it after all the other tests
+      - name: install and uninstall test
+        if: always()
+        run: |
+          set -o pipefail
+          tests/install.sh --uninstall 2>&1 | tee podman-install.log
       - name: summary
         if: always()
         run: |
@@ -154,7 +166,7 @@ jobs:
             done
           fi
 
-  # The Rust version (cli/), which install.sh installs. The same tests, with it in place of bin/sandux
+  # sandux itself (cli/), without boxes
   rust:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -196,68 +208,6 @@ jobs:
           for i in 1 2 3; do if /bin/bash < install.sh; then break; fi; sleep $((i * 10)); done
           "$HOME/.local/bin/sandux" version
 
-  rust-boxes:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        backend: [docker, podman]
-    env:
-      SANDUX_BACKEND: ${{ matrix.backend }}
-    steps:
-      # This repository uses SHA-256, so actions/checkout does not work. Check it out by hand
-      - name: checkout
-        env:
-          TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          git init -q --object-format=sha256 .
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
-          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
-          git checkout -q FETCH_HEAD
-      - name: name lookups
-        if: matrix.backend == 'podman'
-        run: tests/runner-dns.sh
-      - name: build
-        run: |
-          cli/package.sh
-          sandux="$(echo "$PWD"/cli/target/package/sandux-*/sandux)"
-          echo "SANDUX_BIN=$sandux" >> "$GITHUB_ENV"
-          "$sandux" build
-      - name: smoke test
-        run: |
-          set -o pipefail
-          tests/smoke.sh 2>&1 | tee rust-${{ matrix.backend }}-smoke.log
-      - name: network test (test-net)
-        if: always()
-        run: |
-          set -o pipefail
-          SANDUX_NO_OPEN=1 "$SANDUX_BIN" test-net 2>&1 | tee rust-${{ matrix.backend }}-nettest.log
-      # This really deletes boxes and images, so run it after all the other tests
-      - name: install and uninstall test
-        if: always()
-        run: |
-          set -o pipefail
-          tests/install.sh --uninstall 2>&1 | tee rust-${{ matrix.backend }}-install.log
-      - name: summary
-        if: always()
-        run: |
-          for f in *.log; do
-            [ -f "$f" ] || continue
-            grep -E '^(NG|SKIP) ' "$f" | while read -r line; do echo "::warning title=$f::$line"; done
-            n_ok=$(grep -c '^OK ' "$f" || true); n_ng=$(grep -c '^NG ' "$f" || true)
-            echo "::notice title=$f::OK $n_ok / NG $n_ng"
-          done
-          # On failure, show the last lines of the log as annotations too
-          if [ "${{ job.status }}" != success ]; then
-            for f in *.log; do
-              [ -f "$f" ] || continue
-              grep -v -e '^OK ' -e '^\s*$' "$f" | tail -4 | while read -r line; do echo "::error title=$f (tail)::$line"; done
-            done
-          fi
-
   # arm64 (for Apple silicon Macs and arm VPSes). The same tests as on x86_64, on real arm64
   arm64:
     runs-on: ubuntu-24.04-arm
@@ -277,7 +227,11 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO" "$SHA"
           git checkout -q FETCH_HEAD
       - name: build
-        run: uname -m && bin/sandux build
+        run: |
+          uname -m
+          cli/package.sh
+          sandux="$(echo "$PWD"/cli/target/package/sandux-*/sandux)"; echo "SANDUX_BIN=$sandux" >> "$GITHUB_ENV"
+          "$sandux" build
       - name: smoke test
         run: |
           set -o pipefail
@@ -286,13 +240,7 @@ jobs:
         if: always()
         run: |
           set -o pipefail
-          SANDUX_NO_OPEN=1 bin/sandux test-net 2>&1 | tee arm64-nettest.log
-      - name: tests of the Rust version
-        if: always()
-        run: |
-          set -o pipefail
-          cli/package.sh
-          SANDUX_BIN="$(echo "$PWD"/cli/target/package/sandux-*/sandux)" tests/basic.sh 2>&1 | tee arm64-rust.log
+          SANDUX_NO_OPEN=1 "$SANDUX_BIN" test-net 2>&1 | tee arm64-nettest.log
       - name: summary
         if: always()
         run: |

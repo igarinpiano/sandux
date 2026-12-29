@@ -18,7 +18,7 @@ updates:
     schedule: { interval: weekly, day: monday, time: "08:17", timezone: Asia/Tokyo }
     cooldown: { default-days: 3 }
 
-  # What the Rust version (cli/) is built from
+  # What sandux itself (cli/) is built from
   - package-ecosystem: cargo
     directory: /cli
     schedule: { interval: weekly, day: monday, time: "08:17", timezone: Asia/Tokyo }

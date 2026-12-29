@@ -13,8 +13,7 @@ w="$(mktemp -d)"
 trap 'rm -rf "$w"' EXIT
 unset XDG_DATA_HOME XDG_STATE_HOME SUDO_USER SANDUX_REF
 real_home="$HOME"
-S="${SANDUX_BIN:-$here/cli/target/release/sandux}"
-[ -x "$S" ] || { echo "there is no $S (run cargo build --release in cli/, or set SANDUX_BIN)"; exit 2; }
+S="${SANDUX_BIN:-$here/cli/target/release/sandux}"; [ -x "$S" ] || { echo "there is no $S (see docs/development.md)"; exit 2; }
 # For installing from clones, which builds them: quickly, and once for all of them
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_TARGET_DIR="$w/target"
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=0 CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
@@ -133,12 +132,13 @@ check "if the download fails, update keeps the old version" test "$("$BIN" versi
 rm "$w/fail"
 out="$(up "$S" 2>&1)" && ng "update goes on although it is not installed"
 check "when used without installing, it says how to update" has "$out" "git pull"
-# From the time when sandux was a shell script
-rm -rf "$APP" "$BIN"; mkdir -p "$APP"; for f in bin image seccomp Containerfile; do cp -R "$here/$f" "$APP/"; done
+# From the time when sandux was a shell script: its update ran install.sh, and then the new sandux pull
+rm -rf "$APP" "$BIN"; mkdir -p "$APP/bin" "$APP/image"; echo old > "$APP/image/entrypoint"
+printf '#!/bin/bash\necho "sandux 1111111"\n' > "$APP/bin/sandux"; chmod +x "$APP/bin/sandux"
 echo 1111111 > "$APP/VERSION"; echo web > "$APP/SOURCE"; ln -s "$APP/bin/sandux" "$BIN"
-out="$(up "$B" "$BIN" 2>&1)" || ng "update failed from the shell version: $out"
-check "the shell version updates to this one, and nothing of it is left" test "$("$BIN" version)" = "$released" -a ! -e "$APP/image"
-check "then it updates the box image (from the shell version)" has "$(cat "$w/docker.log")" "pull ghcr.io/igarinpiano/sandux:latest"
+out="$(cd "$w" && PATH="$w/fake:$PATH" SANDUX_UPDATING=1 "$B" < "$here/install.sh" 2>&1)"
+check "it replaces the shell version, and nothing of that is left" test "$("$BIN" version)" = "$released" -a ! -e "$APP/image"
+check "and says so" has "$out" "Updated to $released (was 1111111)"
 rm -rf "$APP" "$BIN"
 
 echo "### When Apple container is not ready (container is faked; only looks at how it is called)"

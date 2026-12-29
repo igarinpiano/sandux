@@ -2,7 +2,7 @@
 # Writes the changes in /work to standard output, as a diff (a git patch) from what was first passed in.
 # Includes new files, deleted files, executable bits, symbolic links and binaries.
 # What is inside .git (hooks and settings) does not go into the diff
-#   export BASE_COMMIT   (the commit that bin/sandux recorded outside at the start)
+#   export BASE_COMMIT   (the commit that sandux recorded outside at the start)
 #
 # Uses neither /work/.git nor the settings of the copy that prepare kept (the AI can change both). A new, empty
 # repository only borrows the contents of that copy, so nothing changed during the work gets in the way
