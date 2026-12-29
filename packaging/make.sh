@@ -63,9 +63,9 @@ E2
 if [ -n "$(sum sandux-windows-x86_64.zip)" ]; then
   mkdir -p "$out/winget"
   manifest() {  # manifest KIND FILE : the rest comes from standard input
-    { echo "# yaml-language-server: \$schema=https://aka.ms/winget-manifest.$1.1.10.0.schema.json"
+    { echo "# yaml-language-server: \$schema=https://aka.ms/winget-manifest.$1.1.28.0.schema.json"
       echo; echo "PackageIdentifier: Igarin.Sandux"; echo "PackageVersion: $version"; cat
-      echo "ManifestType: $1"; echo "ManifestVersion: 1.10.0"; } > "$out/winget/$2"
+      echo "ManifestType: $1"; echo "ManifestVersion: 1.28.0"; } > "$out/winget/$2"
   }
   manifest version Igarin.Sandux.yaml <<< "DefaultLocale: en-US"
   manifest installer Igarin.Sandux.installer.yaml <<E2
