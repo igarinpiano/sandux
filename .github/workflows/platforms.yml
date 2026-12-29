@@ -1,49 +1,51 @@
 name: platforms
-# Temporary: tries what has been published, on Windows, the way the README says
+# Temporary: finds out why sandux pull takes so long on Windows
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  published:
+  pull:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        how: [file, pipe, plain-wslc]
     defaults:
       run:
         shell: powershell
     env:
       SANDUX_NO_OPEN: 1
+      I: ghcr.io/igarinpiano/sandux:latest
     steps:
       - name: install
-        run: |
-          irm https://raw.githubusercontent.com/igarinpiano/sandux/main/install.ps1 | iex
-          "== it is found by its name: $((Get-Command sandux).Source)"; sandux version
+        run: irm https://raw.githubusercontent.com/igarinpiano/sandux/main/install.ps1 | iex
       - name: pull
+        timeout-minutes: 9
         run: |
-          $env:PATH += ";$env:LOCALAPPDATA\Programs\sandux\bin"
-          sandux pull 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 8; "exit $LASTEXITCODE"
-          wslc run --rm --entrypoint claude sandux:latest --version
-          wslc image list --format json
-      - name: use
+          $S = "$env:LOCALAPPDATA\Programs\sandux\bin\sandux.exe"; $clock = [Diagnostics.Stopwatch]::StartNew()
+          function Say($t) { Write-Host ("{0,6:n0}  {1}" -f $clock.Elapsed.TotalSeconds, $t) }
+          function Watch($file, $with) {
+            $p = Start-Process -PassThru -NoNewWindow -FilePath $file -ArgumentList $with -RedirectStandardOutput o.txt -RedirectStandardError e.txt; $null = $p.Handle
+            while (-not $p.WaitForExit(20000)) {
+              $tail = (Get-Content o.txt, e.txt -ErrorAction SilentlyContinue | Where-Object { $_.Trim() } | Select-Object -Last 2) -join ' | '
+              $net = (Get-NetAdapterStatistics | Measure-Object ReceivedBytes -Sum).Sum / 1MB
+              Say ("{0:n0} MB received; {1}" -f $net, $tail.Substring(0, [Math]::Min(220, $tail.Length)))
+              if ($clock.Elapsed.TotalSeconds -gt 420) { Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'wsl|sandux' } | ForEach-Object { "     $($_.ProcessId) <- $($_.ParentProcessId) $($_.CommandLine)" }; Stop-Process $p; return }
+            }
+            Say "$with ended with $($p.ExitCode)"; Get-Content o.txt, e.txt | Select-Object -Last 6
+          }
+          switch ('${{ matrix.how }}') {
+            'file' { Watch $S 'pull' }
+            'pipe' { & $S pull 2>&1 | ForEach-Object { $n++; if ($n % 50 -eq 0 -or "$_" -match 'sandux|Claude|naming') { Say "line $n $_" } }; Say "exit $LASTEXITCODE after $n lines" }
+            'plain-wslc' { Watch 'wslc' "pull $env:I" }
+          }
+          exit 0
+      - name: after
+        if: always()
+        timeout-minutes: 3
         run: |
-          $env:PATH += ";$env:LOCALAPPDATA\Programs\sandux\bin"
-          sandux start --name lab 2>&1 | ForEach-Object { "$_" -replace '^password:.*', 'password: (hidden)' }
-          sandux list
-          git init -q repo; [IO.File]::WriteAllText("$PWD\repo\a.txt", "old`n"); cd repo; git add a.txt; git -c user.name=t -c user.email=t@example.invalid commit -qm init
-          sandux run --timeout 3 --command 'echo new > a.txt' 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 12
-          'y' | sandux apply; "a.txt: $(Get-Content a.txt)"
-      - name: test-net
-        run: |
-          $env:PATH += ";$env:LOCALAPPDATA\Programs\sandux\bin"
-          sandux test-net 2>&1 | ForEach-Object { "$_" } | Select-String 'NG|Result|169.254.73'
-      - name: update and uninstall
-        run: |
-          $env:PATH += ";$env:LOCALAPPDATA\Programs\sandux\bin"
-          sandux update 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 4; "exit $LASTEXITCODE"
-          sandux uninstall --dry-run
-          sandux uninstall --yes; "exit $LASTEXITCODE"
-          Start-Sleep 5
-          "left: $((Get-ChildItem "$env:LOCALAPPDATA\sandux", "$env:LOCALAPPDATA\Programs\sandux", "$env:TEMP\sandux*" -ErrorAction SilentlyContinue | Measure-Object).Count) files"
-          "on the PATH: $([Environment]::GetEnvironmentVariable('Path', 'User') -match 'sandux')"
-          "boxes: $((wslc list --all --quiet | Measure-Object).Count)"
+          wslc image list
+          if ('${{ matrix.how }}' -ne 'plain-wslc') { "claude:"; wslc run --rm --entrypoint claude sandux:latest --version; "exit $LASTEXITCODE" }
           exit 0
