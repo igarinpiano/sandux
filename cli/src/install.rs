@@ -198,9 +198,14 @@ pub fn uninstall(args: &[String]) -> Res<()> {
         // If it is not running, going on could miss boxes that are still there (perhaps with an API key in them)
         if !s.engine.is_up()? {
             fail!(
-                "{} is not running, so there is no telling whether boxes are left. Start it, then try again{}",
+                "{} does not answer, so there is no telling whether boxes are left. {}",
                 s.engine.program(),
-                if s.engine.is_apple() { " (container system start)" } else { "" }
+                match s.engine.kind {
+                    Kind::Apple => "Start it, then try again:\n    container system start",
+                    // (There is nothing to start. It starts by itself, if it works)
+                    Kind::Wslc => "Restart Windows, then try again",
+                    _ => "Start it, then try again",
+                }
             );
         }
         (boxes, images, old) = (s.engine.all_boxes()?, s.images()?, s.count_old_images()?);

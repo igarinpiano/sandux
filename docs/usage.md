@@ -221,6 +221,7 @@ irm https://raw.githubusercontent.com/igarinpiano/sandux/main/install.ps1 | iex
 - **管理者として開いた PowerShell では使わないでください。** `wslc` は、管理者が作ったものを別にしまいます。片方で作った箱は、もう片方からは見えません
 - 箱全体で使えるメモリは、パソコンのメモリの半分までです。変えるには `%LOCALAPPDATA%\wslc\settings.yaml` に書きます（[書き方](https://learn.microsoft.com/windows/wsl/wsl-container-settings)）
 - PowerShell の窓を閉じても、箱は動き続けます。Windows を再起動すると止まりますが、名前付きの箱なら `sandux start --name lab` で続きから使えます
+- 箱を止めたあと、`wslc` が答えなくなることがあります。`sandux` は2分待って `wslc does not answer` と表示します。続くときは、Windows を再起動してください。1つの箱でいろいろな操作をしたあとに、試験で起きました。Windows が仮想マシンを終わらせられずに止まっていて、`sandux` の側からは戻せません（[よく似た報告](https://github.com/microsoft/WSL/issues/42254)）
 - `sandux run` には Git が要ります（`winget install Git.Git`）
 - `sandux cp` で箱から取り出すとき、Windows で使えない名前のファイル（`a:b` など）があると、断ります。Windows の設定でシンボリックリンクを作れないときは、リンクだけを取り除いて、知らせます
 - 箱に入れるファイルは、`#!` で始まるものだけが実行できる形になります（Windows には、実行できるかどうかの印がないため）

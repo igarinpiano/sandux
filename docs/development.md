@@ -34,6 +34,13 @@ PR を出すと、CI が Docker（x86_64 / arm64）、Podman で同じことを�
 
 Windows では、`cli` で `cargo test`（環境変数 `RUST_MIN_STACK=67108864` を付ける）と `cargo build --release` をしてから、PowerShell 7 で `tests\windows.ps1` を動かします。
 
+CI の Windows は、2つに分かれています。
+
+- `windows`: 機能の試験すべて。`wslc` の設定（`idleTimeout`）で、仮想マシンが終わらないようにしてあります
+- `windows-stop`: いろいろ操作した箱を止め、`wslc` の仮想マシンが終わり、続きから使えること。設定は、使う人と同じままです
+
+`windows-stop` は、sandux を変えていなくても落ちることがあります。Windows が仮想マシンを終わらせられず、そのあと `wslc` が何も答えなくなるためです（`the virtual machine of wslc ends` が NG になり、`wslc does not answer` と出ます）。[microsoft/WSL#42254](https://github.com/microsoft/WSL/issues/42254) と症状は同じですが、同じ不具合とは確かめていません。2026年12月には、およそ3〜4回に1回起きました。落ちたら記録を読んで、これだけが理由かを確かめてください。落ちなくなったら、Windows の側で直ったのかもしれません
+
 ## 実行ファイル（`cli/`）
 
 `sandux` 本体です。Rust で書いています。
