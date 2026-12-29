@@ -14,7 +14,8 @@ $t = Join-Path ([IO.Path]::GetTempPath()) "sandux winget $PID"; New-Item -ItemTy
 $bash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'bin\bash.exe'
 $env:SANDUX_URL = "http://127.0.0.1:$port"
 function Make($version) { & $bash "$here/packaging/make.sh".Replace('\', '/') $version test $files.Replace('\', '/') "$t\$version".Replace('\', '/'); "$t\$version\winget" }
-function Installed { @(winget.exe list --id Igarin.Sandux --exact --disable-interactivity | Select-String 'Igarin\.Sandux').Line }
+# (By its name: winget only knows the id of what is in its own list)
+function Installed { @(winget.exe list --name Sandux --exact --accept-source-agreements --disable-interactivity | Select-String 'Igarin\.Sandux').Line }
 Write-Host "### $([Environment]::OSVersion.VersionString), winget $(winget.exe --version)"
 winget.exe settings --enable LocalManifestFiles | Out-Null
 $server = Start-Process -PassThru -WindowStyle Hidden python -ArgumentList '-m', 'http.server', $port, '--bind', '127.0.0.1', '--directory', "`"$files`""
@@ -32,10 +33,10 @@ try {
   $env:LOCALAPPDATA, $real = "$t\data", $env:LOCALAPPDATA
   $script:out = sandux uninstall --yes 2>&1 | Out-String; $env:LOCALAPPDATA = $real
   Check 'sandux uninstall keeps the program, and says how to remove it' ($out -match 'winget uninstall Igarin\.Sandux' -and (sandux version) -match '^sandux ')
-  Check 'winget removes it' ((Run uninstall --id Igarin.Sandux --exact) -and -not (Installed) -and -not (Get-Command sandux -ErrorAction SilentlyContinue))
+  Check 'winget removes it' ((Run uninstall --name Sandux --exact) -and -not (Installed) -and -not (Get-Command sandux -ErrorAction SilentlyContinue))
   $complete = $true
 } catch { $script:out = "$_ $($_.ScriptStackTrace)" } finally {
-  if (Installed) { winget.exe uninstall --id Igarin.Sandux --exact --disable-interactivity | Out-Null }
+  if (Installed) { winget.exe uninstall --name Sandux --exact --disable-interactivity | Out-Null }
   Stop-Process $server; Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction SilentlyContinue
 }
 Check 'the test got to its end' $complete
