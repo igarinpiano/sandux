@@ -231,7 +231,7 @@ curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh 
 - 箱からは、codespace の中のファイルも `GITHUB_TOKEN` も見えません
 - 既定では、30分操作がないと codespace ごと止まり、箱も止まります。長く使うなら `sandux start --name lab` のように名前を付け、[設定](https://github.com/settings/codespaces)で時間を延ばしてください（最長4時間）
 
-箱の画面が開き、窓や端末を操作できることは確かめました。**通信の遮断は、まだ Codespaces では確かめていません。** `sandux test-net` で、自分の環境で確かめられます。
+箱の画面と操作、通信の遮断（`sandux test-net`）は、実際の Codespaces で確かめています。
 
 ## サーバー（VPS）で動かす
 

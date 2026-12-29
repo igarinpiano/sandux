@@ -39,7 +39,7 @@
 - **Mac（Apple シリコン、macOS 26 以降）**: [Apple container の配布ページ](https://github.com/apple/container/releases/latest)から `installer-signed.pkg` で終わるファイルを入れ、`container system start` を実行します。箱を動かすカーネル（約 700MB）を入れるか `[Y/n]` で聞かれたら、そのまま `Enter` を押してください
 - **そのほかの Mac**: Docker Desktop、OrbStack、Colima のどれかを入れて起動し、メモリを 4GB 以上割り当てます
 - **Linux**: Docker か Podman を入れます。Docker は、[`sudo` なしで使えるように](https://docs.docker.com/engine/install/linux-postinstall/)しておきます
-- **GitHub Codespaces**: 標準の環境には Docker が入っているので、そのまま 2 へ進めます（[注意点と、確かめた範囲](docs/usage.md#github-codespaces-で動かす)）
+- **GitHub Codespaces**: 標準の環境には Docker が入っているので、そのまま 2 へ進めます（[画面の開き方と注意点](docs/usage.md#github-codespaces-で動かす)）
 
 **2. Sandux を入れます。** ここからは、どの環境でも同じです。管理者の権限は要りません。シェルの設定も書き換えません。
 
