@@ -1,5 +1,5 @@
 name: platforms
-# Temporary: does the virtual machine of wslc also stand still without sandux, and what brings it back
+# Temporary: does another network setting of wslc avoid the fault of Hyper-V (microsoft/WSL#42254), and does sandux work the same
 on:
   workflow_dispatch:
 permissions:
@@ -7,38 +7,37 @@ permissions:
 jobs:
   try:
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        what: [plain, busy, box]
-        n: [1, 2, 3, 4, 5, 6]
+        net: [nat]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        whole: [false]
+        include:
+          - { net: consomme, n: 1, whole: false }
+          - { net: consomme, n: 2, whole: false }
+          - { net: consomme, n: 3, whole: false }
+          - { net: consomme, n: 4, whole: false }
+          - { net: nat, n: 21, whole: true }
+          - { net: nat, n: 22, whole: true }
     defaults:
       run:
         shell: pwsh
-    env:
-      SANDUX_NO_OPEN: 1
-      IMAGE: ghcr.io/igarinpiano/sandux:latest
     steps:
-      - name: try
+      - name: setup
         run: |
-          function Answers($s) { $p = Start-Process -PassThru -WindowStyle Hidden wslc 'list'; $p.WaitForExit($s * 1000) }
-          wslc version; wslc pull -q $env:IMAGE
-          switch ('${{ matrix.what }}') {
-            # Without anything of sandux, except that this image is at hand
-            plain { wslc run -d --name a --entrypoint sleep $env:IMAGE infinity; Start-Sleep 15; wslc stop -t 1 a }
-            busy { wslc run -d --name a --entrypoint sleep $env:IMAGE infinity
-              wslc exec a sh -c 'for i in 1 2 3 4 5 6; do head -c 300000000 /dev/urandom > /tmp/f$i & done; wait; curl -s -o /dev/null https://example.com/; echo done'; wslc stop -t 1 a }
-            box { Invoke-WebRequest -OutFile s.zip https://github.com/igarinpiano/sandux/releases/latest/download/sandux-windows-x86_64.zip; Expand-Archive s.zip C:\s
-              $x = (Get-ChildItem -Recurse C:\s sandux.exe).FullName; & $x start --name a | Select-String '^box'; Start-Sleep 15; & $x stop a }
-          }
-          foreach ($i in 1..100) { $on = Get-Process vmmemwslc* -ErrorAction SilentlyContinue; if (-not $on) { break }; Start-Sleep 1 }
-          Write-Host "RESULT what=${{ matrix.what }} seconds=$i stuck=$([bool]$on) cpu=$((Get-CimInstance Win32_Processor | Select-Object -First 1).Name)"
-          if ($on) {
-            Write-Host "BACK by itself: $(Answers 20)"
-            $p = Start-Process -PassThru -WindowStyle Hidden wsl '--shutdown'; $null = $p.WaitForExit(30000); Write-Host "BACK after wsl --shutdown: $(Answers 25)"
-            $j = Start-Job { Restart-Service WSLService -Force }; $null = Wait-Job $j -Timeout 40; Write-Host "BACK after restarting the service ($((Get-Service WSLService).Status)): $(Answers 40)"
-            Get-Process vmwp -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 5; Write-Host "BACK after ending the machine itself: $(Answers 60); machines left: $(@(Get-Process vmmemwslc* -ErrorAction SilentlyContinue).Count)"
-            Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Hyper-V-Worker-Admin', 'Microsoft-Windows-Hyper-V-Compute-Admin'; StartTime = (Get-Date).AddMinutes(-12) } -ErrorAction SilentlyContinue | Select-Object -First 14 | ForEach-Object { Write-Host "EVENT $($_.TimeCreated.ToString('HH:mm:ss')) $($_.Id) $(($_.Message -split "`n")[0])" }
-          }
+          mkdir -Force "$env:LOCALAPPDATA\wslc" | Out-Null; "session:`n  networkingMode: ${{ matrix.net }}" | Set-Content "$env:LOCALAPPDATA\wslc\settings.yaml"; Get-Content "$env:LOCALAPPDATA\wslc\settings.yaml"
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=12 "https://github.com/${{ github.repository }}" ${{ github.sha }}; git checkout -q FETCH_HEAD
+          cd cli; cargo build --release --locked 2>&1 | Select-Object -Last 1
+          Copy-Item target\release\sandux.exe C:\sandux.exe; C:\sandux.exe pull 2>&1 | Select-Object -Last 2; wslc version
+          wslc run --rm --entrypoint sh sandux:latest -c 'ip -br address; ip route; cat /etc/resolv.conf; getent hosts host.wslc.internal'
+      - name: try
+        timeout-minutes: 14
+        run: |
+          if ('${{ matrix.whole }}' -eq 'true') { tests\windows.ps1 -Sandux C:\sandux.exe -Browser; Write-Host "RESULT net=${{ matrix.net }} whole exit=$LASTEXITCODE"; exit 0 }
+          $text = Get-Content -Raw tests\windows.ps1; $line = ($text -split "`n" | Where-Object { $_ -match 'virtual machine of wslc ends' }).TrimEnd()
+          $text.Replace($line, "$line`n  Write-Host `"RESULT net=${{ matrix.net }} seconds=`$i stuck=`$([bool]`$on)`"; [Environment]::Exit(0)") | Set-Content tests\short.ps1
+          tests\short.ps1 -Sandux C:\sandux.exe -Browser
           exit 0
