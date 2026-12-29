@@ -51,6 +51,7 @@ Windows では、`cli` で `cargo test`（環境変数 `RUST_MIN_STACK=67108864`
 | `boxes.rs` | 箱の起動・再開・停止・削除、イメージ、ネットワークが変わったときの更新 |
 | `net.rs` | 塞ぐアドレス（この機械のもの。WSL では Windows のものも） |
 | `access.rs` | `allow` / `blocked` / `test-net` |
+| `share.rs` / `share.html` | `share`（外から画面を見る人のための受付と、中継するもの） |
 | `copy.rs` | `cp`、箱から来た tar を広げる |
 | `run.rs` / `review.rs` | `run` と記録 / `diff` と `apply`、警告 |
 | `install.rs` | `version` / `update` / `uninstall` |
@@ -64,6 +65,7 @@ main に入ると、[`release.yml`](../.github/workflows/release.yml) が Linux�
 
 どちらにも、Releases に置いた実行ファイルをそのまま渡します。[`packaging/make.sh`](../packaging/make.sh) が、ファイルのチェックサムから、Homebrew の formula（`sandux.rb`）と winget のマニフェスト（`Igarin.Sandux*.yaml`）を作ります。`release.yml` は、リリースのたびにそれも一緒に置きます。
 
+- Homebrew の置き場所は [`igarinpiano/homebrew-tap`](https://github.com/igarinpiano/homebrew-tap) です。1時間ごとに最新のリリースの `sandux.rb` を見て、新しければ自分で取り込みます。中身を変えるときは、そちらではなく `packaging/make.sh` を直してください
 - 版の番号は、あとのリリースほど大きくなる必要があるので、リリースした日時（日本時間）にしています（`2026.12.29.1512`）。`sandux version` が出すのは、これまでどおりコミットです
 - `sandux update` は、Homebrew で入れたものなら `brew upgrade` を動かします。winget で入れたものは、動いている間は入れ替えられないので、打つコマンドを出します。`sandux uninstall` は箱とイメージと記録だけを消し、本体の消し方を出します
 - `tests/brew.sh` と `tests/winget.ps1` が、その試験の間だけの置き場所から、本物の Homebrew と winget で入れて、新しくして、消します
@@ -122,6 +124,8 @@ tests/winget.ps1           winget で入れる・新しくする・消すの確�
 tests/install.sh           入れる・新しくする・消すの確認（使い捨てのホームで試す）
 tests/diff.sh              diff / apply の確認（箱なしで動く）
 tests/page.py              箱なしの試験で、箱の画面のページの代わりをする
+tests/share.py             share の受付の確認（箱も中継も偽物。細工した要求も送る）
+tests/share-browser.sh     本物の箱を、本物のブラウザで share を通して開く
 tests/cp.sh                cp の確認（細工したものを箱が返す場面も。箱なしで動く）
 tests/browser.sh           箱のブラウザで、人がファイルを選ぶ・ダウンロードする（smoke.sh から呼ぶ）
 tests/faults.sh            Docker が一瞬答えない、同じ名前で同時に起動する、などの確認（箱なしで動く）

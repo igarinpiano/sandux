@@ -4,7 +4,7 @@ name: mac-shell
 on:
   workflow_dispatch:
   pull_request:
-    paths: ["install.sh", "cli/**", "packaging/**", "tests/brew.sh", "tests/install.sh", "tests/diff.sh", "tests/faults.sh", "tests/cp.sh", ".github/workflows/mac-shell.yml"]
+    paths: ["install.sh", "cli/**", "packaging/**", "tests/brew.sh", "tests/install.sh", "tests/diff.sh", "tests/faults.sh", "tests/cp.sh", "tests/share.py", ".github/workflows/mac-shell.yml"]
 
 permissions:
   contents: read
@@ -46,6 +46,10 @@ jobs:
       - name: test of copying files
         if: ${{ !cancelled() }}
         run: /bin/bash tests/cp.sh
+      - name: test of opening the screen to other devices
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: tests/share.py
       - name: install test
         if: ${{ !cancelled() }}
         run: SANDUX_TEST_BASH=/bin/bash /bin/bash tests/install.sh

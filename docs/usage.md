@@ -253,6 +253,67 @@ curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh 
 
 箱の画面と操作、通信の遮断（`sandux test-net`）は、実際の Codespaces で確かめています。
 
+## 外から画面を見る（`sandux share`）
+
+箱の画面は、ふだんは箱を動かしているパソコンからしか開けません。`sandux share` を使うと、スマホや別のパソコンからも、どこにいても開けます。
+
+```sh
+sandux share --with tailscale                            # 自分の端末だけに見せる
+sandux share --with cloudflare --mail me@example.com     # 決めたメールアドレスの人だけに見せる
+```
+
+出てきたアドレスを、見たい端末で開くだけです。画面は、sandux が作る**長い合言葉**を入れるまで開きません（アドレスの `#` より後ろに入っているので、そのまま開けば入力は要りません）。`Ctrl-C` を押すか、箱を止めるか、24 時間たつと閉じます。
+
+**合言葉を知っている人は、箱の中を自由に操作できます。** アドレスごと、ほかの人の目に触れる場所に貼らないでください。
+
+### 何を通すかを選ぶ
+
+| 使うもの | 打つもの | 向いているとき |
+| --- | --- | --- |
+| [Tailscale](https://tailscale.com/)（個人は無料） | `--with tailscale` | **いちばんのおすすめ。** 自分の Tailscale に入れた端末からしか届かない。見る端末にも Tailscale が要る |
+| [Cloudflare](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)（アカウント不要、無料） | `--with cloudflare --mail 自分のアドレス` | 見る端末に何も入れたくないとき。開くと、メールに届く番号も聞かれる。アドレスは毎回変わる |
+| [ngrok](https://ngrok.com/)（登録が要る。無料の枠あり） | `--with ngrok` | すでに使っているとき |
+| そのほかの中継コマンド | `--with 'コマンド {port}'` | `{port}` が、つなぐ先のポートに変わる。コマンドの表示はそのまま出るので、そこに書いてあるアドレスを開く |
+| 自分のドメイン、リバースプロキシ、NAS など | `--port 7000 --url https://box.example.com` | 自分のサーバーやトンネルから `http://127.0.0.1:7000` につなぐ（下の例） |
+| 自分の VPN（WireGuard など） | `--port 7000 --listen 10.8.0.2` | その VPN でのこのパソコンのアドレスで待つ。VPN の中なら `https` でなくてもよい |
+| SSH だけ | 要らない | [サーバーで動かす](#サーバーvpsで動かす)ときの転送と同じ |
+
+`--with` に書いたものは、あらかじめ自分で入れて、ログインしておきます。sandux は、見つけたアドレスを表示し、終わるときに一緒に止めます。
+
+### 自分のドメインやリバースプロキシを使う
+
+WebSocket を通せるものなら、何でも使えます。
+
+```
+# Caddy（Caddyfile）
+box.example.com {
+    reverse_proxy 127.0.0.1:7000
+}
+```
+
+```nginx
+# nginx
+location / {
+    proxy_pass http://127.0.0.1:7000;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 1h;
+}
+```
+
+Cloudflare に自分のドメインがあるなら、名前付きのトンネルも使えます（`sandux share --with 'cloudflared tunnel run --url http://127.0.0.1:{port} 名前' --url https://box.example.com`）。アドレスが変わらず、[Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/) で、Google アカウントなどでのログインも足せます。
+
+### 気をつけること
+
+- 中継するサービスによっては、流れる画面と入力の中身が、そのサービスから見えます（Cloudflare や ngrok は、いったん暗号を解いて中継します）。Tailscale と SSH では見えません
+- 本物で確かめたのは Cloudflare（Linux と Windows）だけです。Tailscale と ngrok は、決まった形の表示を受け取れるところまで確かめています
+- 無料の中継には、画面を見るには遅すぎるものがあります。[localhost.run](https://localhost.run/) の無料枠では、通信が絞られて画面が開きませんでした（2026年12月）
+- 会社の回線やパソコンでは、外への中継が禁じられていることがあります
+- スマホでは、横向きにすると見やすくなります。文字は、左のつまみから出るキーボードのボタンで打てます
+
 ## サーバー（VPS）で動かす
 
 長い作業を任せるなら、蓋を閉じると止まるノートパソコンより、サーバーが向いています。
@@ -279,5 +340,7 @@ curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh 
 | 箱の記録、パスワード、`run` で受け取った差分 | `~/.local/state/sandux/` | `%LOCALAPPDATA%\sandux\` | 消える |
 | 箱とイメージ | Apple container / Docker / Podman の中 | `wslc` の中 | Sandux のものだけ消える |
 | 箱を動かすもの（Apple container、WSL など） | 自分で入れる | 自分で入れる | 残る |
+
+Homebrew で入れた場合、本体は Homebrew が置いた場所にあります。新しくするのは、ふつうに `sandux update` で構いません（中で `brew upgrade` を動かします）。`sandux uninstall` は箱とイメージと記録だけを消すので、本体はそのあと `brew uninstall sandux` で消してください。
 
 消したあとに残るのは、自分で通した PATH の設定と、イメージを作ったときの一時的な控え（Docker のビルドキャッシュなど。ほかの用途のものと区別できないので触りません）です。

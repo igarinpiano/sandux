@@ -51,6 +51,8 @@ On a Mac, Linux or Codespaces:
 curl -fsSL https://raw.githubusercontent.com/igarinpiano/sandux/main/install.sh | bash
 ```
 
+If you use [Homebrew](https://brew.sh), `brew install igarinpiano/tap/sandux` works too.
+
 On Windows, in PowerShell (do not run it as administrator):
 
 ```powershell
@@ -95,6 +97,7 @@ The box only gets **a copy of what you have committed**. Untracked files such as
 | `sandux start --name lab` | Open a named box that you can come back to |
 | `sandux --mode research` | Open a box that can visit any public website |
 | `sandux view` / `sandux shell` | Reopen the screen / use only the terminal |
+| `sandux share --with tailscale` | Open the screen from your phone or another computer (`--with cloudflare` and others work too; see `sandux help`) |
 | `sandux stop` / `sandux list` | Stop a box / list boxes |
 | `sandux update` | Update Sandux and the box image |
 | `sandux uninstall --dry-run` | Show what uninstalling would delete, without deleting anything |
