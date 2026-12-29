@@ -135,8 +135,7 @@ impl Sandux {
 
         // The box's way to this machine: its gateway, or, from a virtual machine of Docker's, an address with a name
         let mut targets = Vec::new();
-        if self.engine.in_vm()? {
-            let name = if self.engine.kind == Kind::Podman { "host.containers.internal" } else { "host.docker.internal" };
+        if let Some(name) = self.engine.name_of_this_machine()? {
             let mut cmd = self.engine.command(["run", "--rm", "--entrypoint", "getent", &self.image, "ahostsv4", name]);
             let address = sys::answer(&mut cmd, None)?.and_then(|t| t.split_whitespace().next().map(str::to_owned));
             info!(
@@ -147,19 +146,23 @@ impl Sandux {
         } else {
             targets.push(format!("gateway:{port}"));
         }
-        targets.extend(net::own_addresses().iter().map(|a| if a.contains(':') { format!("[{a}]:{port}") } else { format!("{a}:{port}") }));
+        // (In wslc the virtual machine goes by the address of Windows as well, so without a firewall that leads back to itself)
+        let mut only_blocked = Vec::new();
+        let own = if self.engine.kind == Kind::Wslc { &mut only_blocked } else { &mut targets };
+        own.extend(net::own_addresses().iter().map(|a| if a.contains(':') { format!("[{a}]:{port}") } else { format!("{a}:{port}") }));
         targets.extend(lans);
 
         let mut fine = true;
         out!("\n### 1/3 Control experiment (no firewall; a destination that cannot be reached here is not really tested)");
         let mut cmd = self.engine.command(["run", "--rm", "--user", "agent", "--entrypoint", "/usr/local/lib/sandux/nettest"]);
-        if !self.engine.is_apple() {
+        if self.engine.speaks_docker() {
             cmd.args(["--security-opt", "no-new-privileges"]);
         }
         cmd.args([&self.image, "--mode", "none"]);
         cmd.args(targets.iter().flat_map(|t| ["--open", t]));
         cmd.args(["--open", "1.1.1.1:443", "--open", "[2606:4700:4700::1111]:443"]);
         fine &= openly(cmd.stdin(Stdio::null()))?;
+        targets.extend(only_blocked);
 
         for (step, mode) in [(2, "research"), (3, "dev")] {
             out!("\n### {step}/3 Box in {mode} mode");

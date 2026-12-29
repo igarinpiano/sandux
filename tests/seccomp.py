@@ -36,14 +36,17 @@ def check(what, got, want):
 
 
 X86_64, ARM64, EPERM, ENOSYS, EAFNOSUPPORT = 0xC000003E, 0xC00000B7, 1, 38, 97
-for name, arch, socket, read, refused in (("x86_64", X86_64, 41, 0, (321, 298, 323, 248, 249, 250, 103)),
-                                          ("arm64", ARM64, 198, 63, (280, 241, 282, 217, 218, 219, 116))):
+for name, arch, socket, read, refused, mounts, namespaces in (
+        ("x86_64", X86_64, 41, 0, (321, 298, 323, 248, 249, 250, 103), (165, 166, 155, 308), (56, 272, 161)),
+        ("arm64", ARM64, 198, 63, (280, 241, 282, 217, 218, 219, 116), (40, 39, 41, 268), (220, 97, 51))):
     check(f"{name}: ordinary sockets and calls", {answer(arch, socket, f) for f in (1, 2, 10, 16)} | {answer(arch, read)}, {"allowed"})
     check(f"{name}: no vsock", answer(arch, socket, 40), EAFNOSUPPORT)
     check(f"{name}: no vsock with extra bits, which the kernel ignores", answer(arch, socket, 40 | 1 << 32), EAFNOSUPPORT)
     check(f"{name}: no other kinds of socket", {answer(arch, socket, f) for f in range(64) if f not in (1, 2, 10, 16)}, {EAFNOSUPPORT})
     check(f"{name}: no nf_tables", answer(arch, socket, 16, 12), EPERM)
     check(f"{name}: no io_uring", {answer(arch, n) for n in (425, 426, 427)}, {ENOSYS})
+    check(f"{name}: no mounting and no entering of namespaces", {answer(arch, n) for n in (*mounts, *range(428, 434), 442, 467)}, {EPERM})
+    check(f"{name}: what the browser's sandbox needs (clone, unshare, chroot)", {answer(arch, n) for n in namespaces}, {"allowed"})
     check(f"{name}: no bpf, perf, userfaultfd, keys and dmesg", {answer(arch, n) for n in refused}, {EPERM})
 check("x86_64: nothing through the second set of numbers (x32)", {answer(X86_64, 0x40000000 + n, 40) for n in (0, 41, 425)}, {ENOSYS})
 check("nothing for other processors", {answer(a, n, 40) for a in (0x40000003, 0x40000028) for n in (1, 102, 281, 359)}, {ENOSYS})

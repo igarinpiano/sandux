@@ -1,4 +1,4 @@
-//! What runs the boxes: Apple container, Docker or Podman.
+//! What runs the boxes: Apple container, Docker, Podman or wslc (which comes with WSL on Windows).
 
 use crate::sys::{self, Failure, Res, answer, quietly, secs, sleep};
 use crate::{fail, net};
@@ -10,6 +10,8 @@ pub enum Kind {
     Apple,
     Docker,
     Podman,
+    /// Docker inside, but its own program outside: most options are the same, answers are JSON only
+    Wslc,
 }
 
 #[derive(Clone, Copy)]
@@ -19,6 +21,10 @@ pub struct Engine {
 
 /// Capabilities needed at startup. The entrypoint drops them all once the firewall is in place
 pub const CAPS: [&str; 7] = ["NET_ADMIN", "SETUID", "SETGID", "SETPCAP", "CHOWN", "DAC_OVERRIDE", "FOWNER"];
+/// With wslc, these too. Chromium's own sandbox needs user namespaces and chroot. Elsewhere seccomp/chromium.json lets it have
+/// them, but wslc takes no profile, and Docker's own allows them only to a container with these. The entrypoint drops them with
+/// the others. What else they open in that profile (mounting and so on), image/sandux/make-seccomp closes again
+pub const WSLC_CAPS: [&str; 2] = ["SYS_ADMIN", "SYS_CHROOT"];
 pub const PREFIX: &str = "sandux-";
 
 impl Engine {
@@ -29,6 +35,8 @@ impl Engine {
                 let there = |name| sys::find_program(name).is_some();
                 if cfg!(target_os = "macos") && there("container") {
                     Kind::Apple
+                } else if wslc().is_some() {
+                    Kind::Wslc
                 } else if there("docker") {
                     Kind::Docker
                 } else if there("podman") {
@@ -40,6 +48,7 @@ impl Engine {
             "apple" => Kind::Apple,
             "docker" => Kind::Docker,
             "podman" => Kind::Podman,
+            "wslc" | "wslc-admin" if cfg!(windows) => Kind::Wslc,
             other => fail!("unknown SANDUX_BACKEND '{other}'"),
         };
         Ok(Some(Engine { kind }))
@@ -51,6 +60,12 @@ impl Engine {
                 "nothing to run boxes with was found. On a Mac with Apple silicon and macOS 26 or later, install Apple container
 (https://github.com/apple/container/releases/latest). On any other Mac, install Docker Desktop, OrbStack or Colima"
             ),
+            None if cfg!(windows) => fail!(
+                "nothing to run boxes with was found. They run with wslc, which comes with WSL 2.9.3 or later. Run this in PowerShell,
+restart Windows if it says so, then try again:
+    wsl --update                         (if WSL is installed)
+    wsl --install --no-distribution      (if it is not)"
+            ),
             None => fail!("nothing to run boxes with was found. Install Docker or Podman"),
         }
     }
@@ -60,16 +75,29 @@ impl Engine {
             Kind::Apple => "apple",
             Kind::Docker => "docker",
             Kind::Podman => "podman",
+            // wslc keeps what an administrator makes apart, so what one kind of PowerShell made cannot be seen from the other
+            Kind::Wslc if sys::is_admin() => "wslc-admin",
+            Kind::Wslc => "wslc",
         }
     }
+    /// The name of its program, for messages
     pub fn program(&self) -> &'static str {
-        if self.kind == Kind::Apple { "container" } else { self.name() }
+        match self.kind {
+            Kind::Apple => "container",
+            Kind::Wslc => "wslc",
+            _ => self.name(),
+        }
     }
     pub fn is_apple(&self) -> bool {
         self.kind == Kind::Apple
     }
+    /// Does it take all options of Docker's, and its templates for answers?
+    pub fn speaks_docker(&self) -> bool {
+        matches!(self.kind, Kind::Docker | Kind::Podman)
+    }
     pub fn command<I: AsRef<std::ffi::OsStr>>(&self, args: impl IntoIterator<Item = I>) -> Command {
-        let mut cmd = Command::new(self.program());
+        let found = if self.kind == Kind::Wslc { wslc() } else { None };
+        let mut cmd = Command::new(found.unwrap_or_else(|| self.program().into()));
         cmd.args(args);
         cmd
     }
@@ -84,6 +112,7 @@ impl Engine {
     pub fn is_running(&self, name: &str) -> Res<bool> {
         match self.kind {
             Kind::Apple => Ok(self.names(&["list", "--quiet"])?.iter().any(|n| n == name)),
+            Kind::Wslc => Ok(self.running_boxes()?.iter().any(|n| n == name)),
             _ => Ok(answer(&mut self.command(["inspect", "-f", "{{.State.Running}}", name]), None)?.is_some_and(|a| a.trim() == "true")),
         }
     }
@@ -99,23 +128,33 @@ impl Engine {
     }
     /// Tells "there is no box" from "cannot tell, because Docker or the like is not running"
     pub fn is_up(&self) -> Res<bool> {
-        quietly(&mut if self.is_apple() { self.command(["list", "--quiet"]) } else { self.command(["ps", "-q"]) }, None)
+        quietly(&mut if self.speaks_docker() { self.command(["ps", "-q"]) } else { self.command(["list", "--quiet"]) }, None)
     }
     /// The names of all boxes of sandux, stopped ones too
     pub fn all_boxes(&self) -> Res<Vec<String>> {
-        self.names(if self.is_apple() { &["list", "--all", "--quiet"] } else { &["ps", "-a", "--format", "{{.Names}}"] })
+        self.names(match self.kind {
+            Kind::Apple => &["list", "--all", "--quiet"],
+            Kind::Wslc => &["list", "--all", "--format", "json"],
+            _ => &["ps", "-a", "--format", "{{.Names}}"],
+        })
     }
     pub fn running_boxes(&self) -> Res<Vec<String>> {
-        self.names(if self.is_apple() { &["list", "--quiet"] } else { &["ps", "--format", "{{.Names}}"] })
+        self.names(match self.kind {
+            Kind::Apple => &["list", "--quiet"],
+            Kind::Wslc => &["list", "--format", "json"],
+            _ => &["ps", "--format", "{{.Names}}"],
+        })
     }
     fn names(&self, args: &[&str]) -> Res<Vec<String>> {
         let (mut cmd, mut text) = (self.command(args), Vec::new());
         // Docker says why when it cannot answer
-        cmd.stdin(Stdio::null()).stderr(if self.is_apple() { Stdio::null() } else { Stdio::inherit() });
+        cmd.stdin(Stdio::null()).stderr(if self.speaks_docker() { Stdio::inherit() } else { Stdio::null() });
         if !sys::collect(&mut cmd, None, u64::MAX, &mut text)? {
             text.clear();
         }
-        Ok(String::from_utf8_lossy(&text).lines().map(str::trim).filter(|n| n.starts_with(PREFIX)).map(str::to_owned).collect())
+        let text = String::from_utf8_lossy(&text);
+        let name = |line| if self.kind == Kind::Wslc { json_string(line, "Names") } else { Some(line.trim().to_owned()) };
+        Ok(text.lines().filter_map(name).filter(|n| n.starts_with(PREFIX)).collect())
     }
     pub fn stop(&self, name: &str) -> Res<bool> {
         quietly(&mut self.command(["stop", name]), None)
@@ -152,8 +191,15 @@ impl Engine {
     }
 
     // ------------------------------------------------------------ the engine itself
-    /// Is Apple container ready to run boxes? Checked first, so as not to fail after a large download
+    /// Are Apple container and wslc ready to run boxes? Checked first, so as not to fail after a large download
     pub fn need_ready(&self) -> Res<()> {
+        if self.kind == Kind::Wslc && !self.is_up()? {
+            let (_, said) = sys::everything(self.command(["list"]), None)?;
+            fail!(
+                "wslc does not work. (Right after WSL was installed, Windows has to be restarted.) It says:\n{}",
+                sys::clean(said.trim())
+            );
+        }
         if !self.is_apple() {
             return Ok(());
         }
@@ -181,7 +227,7 @@ impl Engine {
     /// machine of their own, which has less than this machine, and refuse to give a box more CPUs than that
     pub fn size(&self) -> Res<(Option<u64>, Option<u64>)> {
         let format = match self.kind {
-            Kind::Apple => return Ok((None, None)),
+            Kind::Apple | Kind::Wslc => return Ok((None, None)),
             Kind::Docker => "{{.NCPU}} {{.MemTotal}}",
             Kind::Podman => "{{.Host.CPUs}} {{.Host.MemTotal}}",
         };
@@ -190,17 +236,19 @@ impl Engine {
         Ok((numbers.next().flatten(), numbers.next().flatten()))
     }
 
-    /// Do boxes run in a virtual machine of Docker's or Podman's, rather than on this machine itself?
-    /// Then the box's gateway is that virtual machine, and this machine goes by another name
-    pub fn in_vm(&self) -> Res<bool> {
+    /// Do boxes run in a virtual machine of Docker's, Podman's or wslc's, rather than on this machine itself?
+    /// Then the box's gateway is that virtual machine, and this machine goes by another name, which this returns
+    pub fn name_of_this_machine(&self) -> Res<Option<&'static str>> {
         Ok(match self.kind {
-            Kind::Apple => false,
-            Kind::Podman => cfg!(target_os = "macos"),
+            Kind::Apple => None,
+            // This one leads to 127.0.0.1 of Windows
+            Kind::Wslc => Some("host.wslc.internal"),
+            Kind::Podman => cfg!(not(target_os = "linux")).then_some("host.containers.internal"),
             Kind::Docker => {
                 let format = "{{(index .IPAM.Config 0).Gateway}}";
                 let gateway = answer(&mut self.command(["network", "inspect", "bridge", "--format", format]), None)?.unwrap_or_default();
                 let gateway = gateway.trim();
-                !gateway.is_empty() && !net::own_addresses().iter().any(|a| a == gateway)
+                (!gateway.is_empty() && !net::own_addresses().iter().any(|a| a == gateway)).then_some("host.docker.internal")
             }
         })
     }
@@ -216,8 +264,17 @@ impl Engine {
     }
 }
 
-/// The value of a text in JSON, wherever it is. Enough for the one place where it is needed
-fn json_string(json: &str, key: &str) -> Option<String> {
+/// wslc, if this is Windows and it is there. (A terminal that was open while WSL was installed does not have it on its PATH yet)
+fn wslc() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    sys::find_program("wslc")
+        .or_else(|| Some(PathBuf::from(std::env::var_os("ProgramFiles")?).join("WSL").join("wslc.exe")).filter(|p| p.is_file()))
+}
+
+/// The value of a text in JSON, wherever it is. Enough for the few places where it is needed
+pub fn json_string(json: &str, key: &str) -> Option<String> {
     let rest = &json[json.find(&format!("\"{key}\""))? + key.len() + 2..];
     let rest = rest.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
     Some(rest[..rest.find('"')?].replace("\\/", "/"))
@@ -231,5 +288,8 @@ mod tests {
         assert_eq!(super::json_string(json, "appRoot").unwrap(), "/Users/me/Library/x y");
         assert_eq!(super::json_string(json, "other"), None);
         assert_eq!(super::json_string(json, "n"), None);
+        // A line of wslc list --format json. What the labels say does not count
+        let line = r#"{"ID":"4f07","Labels":"a={\"Names\":\"sandux-no\"}","Names":"sandux-lab","State":"running"}"#;
+        assert_eq!(super::json_string(line, "Names").unwrap(), "sandux-lab");
     }
 }
