@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths: ["cli/**", "install.sh", "image/sandux/entrypoint", "image/sandux/firewall", "image/sandux/nettest",
-            "image/sandux/make-seccomp", "install.ps1", "tests/*.ps1", "tests/basic.sh", "tests/wsl.sh", ".github/workflows/platforms.yml"]
+            "image/sandux/make-seccomp", "install.ps1", "packaging/**", "tests/*.ps1", "tests/basic.sh", "tests/wsl.sh", ".github/workflows/platforms.yml"]
 
 permissions:
   contents: read
@@ -69,6 +69,10 @@ jobs:
       - name: install test (PowerShell 7)
         if: ${{ !cancelled() }}
         run: tests\install.ps1 cli\target\package\sandux-windows-x86_64.zip
+      - name: winget
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: tests\winget.ps1 cli\target\package
       # This really deletes boxes and images, so run it after all the other tests
       - name: install and uninstall test (the PowerShell that is part of Windows)
         if: ${{ !cancelled() }}

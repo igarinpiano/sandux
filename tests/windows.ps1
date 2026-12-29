@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Continue'; $PSNativeCommandUseErrorActionPreference = 
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $S = (Resolve-Path $Sandux).Path
 $env:SANDUX_NO_OPEN = '1'; $env:SANDUX_BACKEND = 'wslc'
-$script:fails = 0; $script:out = ''
+$script:fails = 0; $complete = $false; $script:out = ''
 function Show($text) { ($text -replace '(?m)^password:.*', 'password: (hidden)' -split "`r?`n" | Where-Object { $_ } | Select-Object -Last 16 | ForEach-Object { "      $_" }) -join "`n" | Write-Host }
 function Check($what, $ok) { if ($ok) { Write-Host "OK    $what" } else { Write-Host "NG    $what"; $script:fails++; Show $script:out } }
 # Runs sandux, keeps what it says in $out, and returns whether it succeeded. (A program that it leaves running in the background
@@ -113,9 +113,11 @@ $ended = $p.WaitForExit(90000); Set-Content "$t\c-code" "$ended $($p.ExitCode)"
   foreach ($i in 1..30) { $left = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "__follow $box" }); if (-not $left) { break }; Start-Sleep 1 }
   Check 'no program is left in the background' (-not $left)
   if (-not $NoNet) { & $S test-net; Check 'test-net' ($LASTEXITCODE -eq 0) }
-} finally {
+  $complete = $true
+} catch { $script:out = "$_ $($_.ScriptStackTrace)" } finally {
   if ((Boxes) -match $box) { & $S reset $name 2>&1 | Out-Null }
   Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction SilentlyContinue
 }
+Check 'the test got to its end' $complete
 Write-Host "== NG: $fails"
 exit [int]($fails -gt 0)

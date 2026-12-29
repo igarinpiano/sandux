@@ -6,7 +6,7 @@ use crate::sys::{self, Failure, Res, TempDir, answer, openly, quietly};
 use crate::{fail, info, out};
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const LABEL: &str = "label=org.opencontainers.image.source=https://github.com/igarinpiano/sandux"; // from the Containerfile
@@ -47,6 +47,34 @@ impl Installed {
     }
 }
 
+/// What else can have installed this sandux. It updates and removes it too, then
+#[derive(Debug, PartialEq)]
+enum Keeper {
+    /// With the folder that its programs are in
+    Homebrew(PathBuf),
+    Winget,
+}
+impl Keeper {
+    fn find() -> Option<Self> {
+        Self::of(&std::env::current_exe().ok()?.canonicalize().ok()?)
+    }
+    /// The one that puts programs in such a place: PREFIX/Cellar/sandux/VERSION/bin/sandux, or ...\WinGet\Packages\...
+    fn of(program: &Path) -> Option<Self> {
+        let cellar = program.ancestors().nth(4)?;
+        if cellar.file_name()? == "Cellar" {
+            return Some(Keeper::Homebrew(cellar.parent()?.join("bin")));
+        }
+        let folders: Vec<_> = program.iter().map(|f| f.to_string_lossy().to_lowercase()).collect();
+        folders.windows(2).any(|f| f == ["winget", "packages"]).then_some(Keeper::Winget)
+    }
+    fn how_to_remove(&self) -> &'static str {
+        match self {
+            Keeper::Homebrew(_) => "brew uninstall sandux",
+            Keeper::Winget => "winget uninstall Igarin.Sandux",
+        }
+    }
+}
+
 pub fn version() -> Res<()> {
     // install.sh writes down which one it is, next to bin/ (and asks for it before it puts everything in place)
     let me = std::env::current_exe().and_then(|me| me.canonicalize()).unwrap_or_default();
@@ -59,6 +87,20 @@ pub fn version() -> Res<()> {
 pub fn update(args: &[String]) -> Res<()> {
     if !args.is_empty() {
         fail!("usage: sandux update");
+    }
+    match Keeper::find() {
+        Some(Keeper::Homebrew(bin)) => {
+            if !openly(Command::new(bin.join("brew")).args(["upgrade", "sandux"]))? {
+                fail!("Homebrew could not update it (see above)");
+            }
+            return if openly(Command::new(bin.join("sandux")).arg("pull"))? { Ok(()) } else { Err(Failure::Exit(1)) };
+        }
+        Some(Keeper::Winget) => fail!(
+            "winget installed this sandux, and cannot replace it while it runs. Stop your boxes, then run these:
+    winget upgrade Igarin.Sandux
+    sandux pull"
+        ),
+        None => {}
     }
     let installed = Installed::find()?;
     if !installed.is_running() {
@@ -202,6 +244,9 @@ In one of that kind, run this first: sandux reset {}",
         let entry = if cfg!(windows) { "its place on your PATH".into() } else { here.link.display().to_string() };
         out!("  sandux    {} and {entry}", here.app.display());
     }
+    if let Some(keeper) = Keeper::find() {
+        out!("  (not sandux itself. To remove that afterwards: {})", keeper.how_to_remove());
+    }
     if dry {
         out!("(--dry-run: nothing was deleted)");
         return Ok(());
@@ -243,7 +288,8 @@ In one of that kind, run this first: sandux reset {}",
 
     out!("{}", if left { "Some images could not be deleted (see above)" } else { "Deleted" });
     if let Some(me) = me.filter(|_| !is_running) {
-        out!("- This program was kept: {}", me.display());
+        let how = Keeper::find().map(|k| format!(". To remove it: {}", k.how_to_remove())).unwrap_or_default();
+        out!("- This program was kept: {}{how}", me.display());
     }
     match engine.map(|e| e.kind) {
         Some(Kind::Apple) => {
@@ -289,9 +335,31 @@ if ($new -ne $old) {
     Ok(())
 }
 
-fn remove_dir(path: &std::path::Path) -> Res<()> {
+fn remove_dir(path: &Path) -> Res<()> {
     match fs::remove_dir_all(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => fail!("could not delete {}: {e}", path.display()),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_keeps_it() {
+        let of = |p: &str| Keeper::of(Path::new(p));
+        let homebrew = |bin: &str| Some(Keeper::Homebrew(bin.into()));
+        assert_eq!(of("/opt/homebrew/Cellar/sandux/2026.12.29.1512/bin/sandux"), homebrew("/opt/homebrew/bin"));
+        assert_eq!(of("/home/linuxbrew/.linuxbrew/Cellar/sandux/1.2/bin/sandux"), homebrew("/home/linuxbrew/.linuxbrew/bin"));
+        for p in ["/home/me/.local/share/sandux/bin/sandux", "/home/me/Cellar/sandux", "/sandux", "sandux"] {
+            assert_eq!(of(p), None, "{p}");
+        }
+        #[cfg(windows)]
+        {
+            let packages = r"C:\Users\me\AppData\Local\Microsoft\WinGet\Packages\Igarin.Sandux__DefaultSource";
+            assert_eq!(of(&format!(r"\\?\{packages}\sandux-windows-x86_64\sandux.exe")), Some(Keeper::Winget));
+            assert_eq!(of(r"C:\Users\me\AppData\Local\Programs\sandux\bin\sandux.exe"), None);
+        }
     }
 }

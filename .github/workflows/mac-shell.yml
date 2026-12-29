@@ -4,7 +4,7 @@ name: mac-shell
 on:
   workflow_dispatch:
   pull_request:
-    paths: ["install.sh", "cli/**", "tests/install.sh", "tests/diff.sh", "tests/faults.sh", "tests/cp.sh", ".github/workflows/mac-shell.yml"]
+    paths: ["install.sh", "cli/**", "packaging/**", "tests/brew.sh", "tests/install.sh", "tests/diff.sh", "tests/faults.sh", "tests/cp.sh", ".github/workflows/mac-shell.yml"]
 
 permissions:
   contents: read
@@ -49,6 +49,10 @@ jobs:
       - name: install test
         if: ${{ !cancelled() }}
         run: SANDUX_TEST_BASH=/bin/bash /bin/bash tests/install.sh
+      - name: Homebrew
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: tests/brew.sh cli/target/package
       - name: install the latest release, as users do
         if: ${{ !cancelled() }}
         run: |

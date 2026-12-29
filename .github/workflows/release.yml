@@ -110,8 +110,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.draft.outputs.tag }}
         run: |
+          git init -q --object-format=sha256 src && cd src
+          git fetch -q --depth=1 "https://github.com/$GH_REPO" "$SHA" && git checkout -q FETCH_HEAD && cd ..
           mkdir files && cd files && gh release download "$TAG"
           for name in linux-x86_64 linux-aarch64 macos; do sha256sum -c "sandux-$name.tar.gz.sha256"; done
           sha256sum -c sandux-windows-x86_64.zip.sha256
+          # For Homebrew (the tap takes sandux.rb from here) and winget. Their versions have to grow, so they tell the time
+          ../src/packaging/make.sh "$(TZ=Asia/Tokyo date +%Y.%-m.%-d.%-H%M)" "$TAG" . ../made
+          for i in 1 2 3 4 5; do gh release upload "$TAG" ../made/sandux.rb ../made/winget/*.yaml --clobber && break; [ $i -lt 5 ]; sleep $((i * 10)); done
           gh release edit "$TAG" --draft=false --latest
           echo "https://github.com/$GH_REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"

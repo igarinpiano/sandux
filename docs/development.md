@@ -60,6 +60,14 @@ Windows では、`cli` で `cargo test`（環境変数 `RUST_MIN_STACK=67108864`
 
 main に入ると、[`release.yml`](../.github/workflows/release.yml) が Linux（x86_64 / arm64）、Mac、Windows の実行ファイルを作り、試験に通ってから [Releases](https://github.com/igarinpiano/sandux/releases) に置きます。1つでも落ちると下書きのまま残り、最新版は前のものから変わりません。名前はイメージと同じ `日付-コミット` です。残った下書きは手で消してください。
 
+### Homebrew と winget
+
+どちらにも、Releases に置いた実行ファイルをそのまま渡します。[`packaging/make.sh`](../packaging/make.sh) が、ファイルのチェックサムから、Homebrew の formula（`sandux.rb`）と winget のマニフェスト（`Igarin.Sandux*.yaml`）を作ります。`release.yml` は、リリースのたびにそれも一緒に置きます。
+
+- 版の番号は、あとのリリースほど大きくなる必要があるので、リリースした日時（日本時間）にしています（`2026.12.29.1512`）。`sandux version` が出すのは、これまでどおりコミットです
+- `sandux update` は、Homebrew で入れたものなら `brew upgrade` を動かします。winget で入れたものは、動いている間は入れ替えられないので、打つコマンドを出します。`sandux uninstall` は箱とイメージと記録だけを消し、本体の消し方を出します
+- `tests/brew.sh` と `tests/winget.ps1` が、その試験の間だけの置き場所から、本物の Homebrew と winget で入れて、新しくして、消します
+
 ## 中身
 
 | 部品 | 選んだもの |
@@ -108,6 +116,9 @@ tests/basic.sh             どの環境でも動く、基本の動作確認（�
 tests/windows.ps1          Windows での、基本の動作確認（basic.sh の代わり）
 tests/install.ps1          Windows での、入れる・新しくする・消すの確認（自分の PATH を一時的に書き換えて、戻す）
 tests/wsl.sh               GitHub の Windows 機の WSL で、ほかの試験を動かす
+packaging/make.sh          Homebrew の formula と、winget のマニフェストを作る
+tests/brew.sh              Homebrew で入れる・新しくする・消すの確認
+tests/winget.ps1           winget で入れる・新しくする・消すの確認（管理者が要る）
 tests/install.sh           入れる・新しくする・消すの確認（使い捨てのホームで試す）
 tests/diff.sh              diff / apply の確認（箱なしで動く）
 tests/page.py              箱なしの試験で、箱の画面のページの代わりをする
